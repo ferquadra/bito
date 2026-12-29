@@ -1,5 +1,6 @@
 // c++ -std=c++11 tests/mensajes.cpp -o build/test_mensajes && build/test_mensajes
 #include <cassert>
+#include <initializer_list>
 #include "../bito_mensajes.h"
 
 static int intervalos = 0;
@@ -128,4 +129,15 @@ int main() {
     ahora += BITO_MENSAJE_MS;
   }
   assert(vioNinez);
+
+  // Los carteles del baño entran enteros y duran lo pedido.
+  for (const Frase *f : {&FRASE_OCUPADO, &FRASE_YA_VOY, &FRASE_MANOS}) assert(linea.preparar(f->texto));
+  assert(linea.preparar("Fui al baño", 146 + 2 * BITO_CARTEL_MARGEN - 12));
+  Mensajes corto;
+  corto.programar(0, azar);
+  assert(corto.pedirExacta(FRASE_OCUPADO, 1000, false, 4000));
+  corto.actualizar(4999, CONTENTO, true, azar);
+  assert(corto.actual == &FRASE_OCUPADO);
+  corto.actualizar(5000, CONTENTO, true, azar);
+  assert(!corto.actual);
 }

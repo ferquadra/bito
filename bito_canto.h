@@ -5,11 +5,11 @@
 
 enum Canto : uint8_t {
   CHIRP_HAPPY, CHIRP_AFFECTION, CHIRP_CURIOUS, CHIRP_MESSAGE, CHIRP_IDLE, CHIRP_SAD,
-  CANCION, GOLPECITO, DESDE_HUEVO, PRIMER_MOTIVO, TEMA_1, TEMA_2, TEMA_3, AVISO_MACETA, SIN_CANTO
+  CANCION, GOLPECITO, DESDE_HUEVO, PRIMER_MOTIVO, TEMA_1, TEMA_2, TEMA_3, AVISO_MACETA, INVENTADA, SIN_CANTO
 };
 
 inline bool esTema(Canto tipo) { return tipo >= TEMA_1 && tipo <= TEMA_3; }
-inline bool esCancion(Canto tipo) { return tipo == CANCION || esTema(tipo); }
+inline bool esCancion(Canto tipo) { return tipo == CANCION || tipo == INVENTADA || esTema(tipo); }
 
 struct NotaBito {
   int inicioHz, finHz, duracionMs, pausaMs, amplitud;

@@ -22,7 +22,8 @@ Canto pendiente = SIN_CANTO;
 uint32_t ultimoFin = 0;
 const char *const nombres[] = {"alegria", "caricia", "pregunta", "mensaje", "reposo", "tristeza",
                                "cancion", "golpecito", "preludio", "primer motivo",
-                               "tema 1", "tema 2", "tema 3", "aviso maceta"};
+                               "tema 1", "tema 2", "tema 3", "aviso maceta", "inventada"};
+Melodia compuesta;  // la escribe el coordinador solo con la tarea en reposo
 bool enCancion = false;
 bool cancionCompleta = false;
 std::atomic<bool> interrumpir{false};
@@ -83,6 +84,8 @@ void tareaAudio(void *) {
       const int edadPct = Vida::estado().etapa == Vida::VEJEZ ? 112 : 100;
       Partituras::interpretarVariante(tema, melodia, 0, fragmento, Partituras::variantePedida(),
                                       perfil.temas[tipo - TEMA_1], edadPct, frasesNinez);
+    } else if (tipo == INVENTADA) {
+      melodia = compuesta;
     } else {
       // g y el primer motivo siguen usando la canción de 1.1.
       melodia.componer(tipo, pedido >= CANCION ? uint32_t(perfil.temas[0]) : esp_random());
@@ -177,6 +180,13 @@ void cantar(Canto tipo, bool interactivo) {
   digitalWrite(BITO_PA_CTRL, HIGH);
   xTaskNotify(tarea, uint32_t(tipo), eSetValueWithOverwrite);
   if (BITO_FAST_TEST || BITO_DEBUG) Serial.printf("Canto: %s\n", nombres[tipo]);
+}
+
+bool cantarInventada(const Melodia &melodia) {
+  if (!habilitado || !disponible() || ocupado) return false;
+  compuesta = melodia;
+  cantar(INVENTADA);
+  return true;
 }
 
 void actualizar(uint32_t ahora) {

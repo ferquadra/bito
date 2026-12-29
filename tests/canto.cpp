@@ -10,7 +10,7 @@ int main() {
     for (uint32_t semilla = 0; semilla < 200; ++semilla) {
       Melodia m;
       m.componer(Canto(tipo), semilla);
-      if (esTema(Canto(tipo))) {
+      if (esTema(Canto(tipo)) || tipo == INVENTADA) {
         assert(m.cantidad == 0);
         continue;
       }

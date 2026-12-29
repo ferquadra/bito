@@ -1,4 +1,4 @@
-// BITO 1.8.3 · mascota virtual | Waveshare ESP32-C6-Touch-LCD-1.54
+// BITO 1.8.4 · mascota virtual | Waveshare ESP32-C6-Touch-LCD-1.54
 // Vida autónoma, interacción táctil, mensajes y canto local.
 // Hall permanece intacto en ~/ESP32/Hall/. Sin red, captura ni microSD.
 
@@ -35,6 +35,8 @@
 #include "bito_juegos.h"
 #include "bito_objetos.h"
 #include "bito_plantas.h"
+#include "bito_inventiva.h"
+#include "bito_bano.h"
 
 // Arduino declara todas las funciones antes de la primera. Dos reciben Lienzo.
 class Lienzo;
@@ -54,6 +56,10 @@ Vida::Secuencia nacimiento;
 Vida::Crecimiento crecimiento;
 uint64_t ultimoMimo = 0;
 bool frutaBloqueada = false;
+Bano::Estado bano;
+LineaMensaje cartelBano;
+Inventiva::Taller taller;
+int estiloTaller = -1;
 float corrimiento = 0.f;
 PuntoToque inicioPantalla{};
 Paseo::Estado paseo;
@@ -164,6 +170,7 @@ EstiloOjo estiloHacia = OJO_OVAL;
 uint32_t ultimoCuadro = 0;
 uint32_t cuadros = 0, intervaloMaximo = 0;
 uint32_t cantidadCarteles = 0, cantidadCantosAutonomos = 0;
+uint32_t cantidadInventadas = 0;
 uint32_t cantidadTrinos = 0, cantidadCanciones = 0, cantidadSonidoCartel = 0;
 uint32_t cantidadHambre = 0, cantidadGestos = 0, cantidadMaceta = 0, cantidadPedidos = 0;
 Compania::Estado compania;
@@ -487,7 +494,7 @@ void ajustarFelicidad(int delta) {
 }
 
 void sincronizarEmocion(uint32_t ahora) {
-  if (BITO_DEBUG_EXPRESSIONS || juego.activo()) return;
+  if (BITO_DEBUG_EXPRESSIONS || juego.activo() || bano.activo()) return;
   const Emocion deseada = emocionDesdeFelicidad(felicidad);
   if (deseada != emocion) pedirEmocion(deseada, ahora);
   if (deseada == MUY_TRISTE) generarGotas = (reaccion != REACCION_CARICIA && reaccion != REACCION_COSQUILLAS);
@@ -603,6 +610,65 @@ void actualizarFelicidad(uint32_t ahora) {
   if (reaccion == REACCION_NADA) sincronizarEmocion(ahora);
 }
 
+// Compone de a un intento por cuadro. Si cambia la etapa o cae la tarde, empieza de nuevo.
+void inventar() {
+  const bool ninez = Vida::estado().etapa < Vida::JUVENTUD, vejez = Vida::estado().etapa == Vida::VEJEZ;
+  const bool calma = descanso.etapa == Descanso::CALMA || descanso.etapa == Descanso::SOMNOLENCIA;
+  const int estilo = Vida::estado().etapa * 2 + calma;
+  if (estilo != estiloTaller) {
+    estiloTaller = estilo;
+    Inventiva::Azar az{esp_random()};
+    taller.empezar(esp_random(), Inventiva::elegirEstilo(az, ninez, vejez, calma));
+  }
+  taller.avanzar();
+}
+
+bool cantarInventada() {
+  if (!taller.lista()) return false;
+  Melodia melodia;
+  Inventiva::interpretar(taller.estilo, taller.mejor, melodia);
+  if (!AudioBito::cantarInventada(melodia)) return false;
+  taller.entregar(melodia);
+  estiloTaller = -1;  // la próxima, con otro compás y otro tempo
+  ++cantidadInventadas;
+  return true;
+}
+
+// Sale solo si no corta nada: ni juego, ni comida, ni canción, ni mimo.
+bool banoLibre(uint32_t ahora) {
+  return descanso.etapa == Descanso::DIA && !descanso.despertando && Vida::estado().etapa != Vida::HUEVO &&
+         !nacimiento.presentando && !crecimiento.activo && !Bateria::baja() && !juego.activo() &&
+         !juegoPendienteToque && Merienda::escena().fase == Merienda::CALMA && !mensajes.actual &&
+         reaccion == REACCION_NADA && !toqueAbajoAntes && !enTransicion && !saltando && !saltosRestantes &&
+         gesto == GESTO_NADA && !animo.activo() && !paseo.enRegreso(ahora) &&
+         !(celebraCargaHasta && ahora < celebraCargaHasta) && AudioBito::permiteAutomatico(ahora);
+}
+
+void atenderBano(uint32_t ahora) {
+  if (bano.fase == Bano::APURO) {
+    cartelBano.preparar("Fui al baño");
+    curiosidad = CUR_NADA;
+    miradaPedidoX = miradaPedidoY = tiltPedido = 0.f;
+    AudioBito::cantar(CHIRP_CURIOUS, true);
+  } else if (bano.fase == Bano::VUELVE) {
+    mensajes.programar(ahora, azarEntre);
+    AudioBito::cantar(CHIRP_HAPPY, true);
+  } else if (bano.fase == Bano::LAVADO) {
+    mensajes.pedirExacta(FRASE_MANOS, ahora, Carga::visible(), Bano::LAVADO_MS);
+  } else if (bano.fase == Bano::NADA) {
+    programarJuego(ahora);
+    proximaCuriosidad = ahora + esperaCuriosidad();
+    proximoGesto = ahora + esperaGesto();
+  }
+}
+
+// Desde afuera contesta. No cuenta como mimo.
+void golpearBano(uint32_t ahora) {
+  if (!bano.ausente() || (mensajes.actual && ahora - mensajes.desde < 1500)) return;
+  mensajes.pedirExacta(bano.respuestas++ % 2 ? FRASE_YA_VOY : FRASE_OCUPADO, ahora, Carga::visible(), 4000);
+  AudioBito::cantar(CHIRP_CURIOUS, true);
+}
+
 void atenderSerial(uint32_t ahora) {
   // Volver a evaluar el horario incluso si llegan comandos continuamente.
   for (int i = 0; i < 8 && Serial.available() > 0; ++i) {
@@ -626,7 +692,7 @@ void atenderSerial(uint32_t ahora) {
                     unsigned(animo.transcurrido), ensayoPensativo, felicidad);
       Serial.printf("escala=%u oro=%u creciendo=%d\n", unsigned(crecimiento.escala),
                     unsigned(crecimiento.oro), crecimiento.activo);
-      Serial.printf("BITO 1.8.3 ms=%u cuadros=%u max_ms=%u heap=%u min=%u bloque=%u "
+      Serial.printf("BITO 1.8.4 ms=%u cuadros=%u max_ms=%u heap=%u min=%u bloque=%u "
                     "touch=%d audio=%d carteles=%u visible=%d cantos_idle=%u rapido=%d juegos=%d\n",
                     unsigned(ahora), unsigned(cuadros), unsigned(intervaloMaximo),
                     unsigned(ESP.getFreeHeap()), unsigned(ESP.getMinFreeHeap()),
@@ -638,6 +704,9 @@ void atenderSerial(uint32_t ahora) {
                     unsigned(compania.modo), unsigned(cantidadTrinos), unsigned(cantidadCanciones),
                     unsigned(cantidadSonidoCartel), unsigned(cantidadHambre), unsigned(cantidadGestos),
                     unsigned(cantidadMaceta), unsigned(cantidadPedidos), unsigned(juego.tipo));
+      Serial.printf("inventadas=%u candidatas=%d bano=%u bano_hecho=%d bano_segundo=%d\n",
+                    unsigned(cantidadInventadas), taller.candidatas, unsigned(bano.fase), bano.hecho,
+                    bano.momento);
       Serial.printf("rutina=%d luz=%d despertar=%d vigilia=%d ", int(descanso.etapa), digitalRead(LUZ),
                     descanso.despertando, descanso.vigilia);
       Serial.printf("segundos_dia=%d ajuste=%d sonido=%d PA=%d\n", segundosLocales,
@@ -661,6 +730,19 @@ void atenderSerial(uint32_t ahora) {
       ensayoPensativo = descanso.etapa == Descanso::DIA && !Bateria::baja() &&
                         emocion != MUY_TRISTE && !animo.activo();
       Serial.println(ensayoPensativo ? "Ensayo al quedar libre" : "Ensayo no disponible");
+      continue;
+    }
+    if (c == 'x') {
+      Serial.println(cantarInventada() ? "Melodia inventada" : "Melodia: todavia no se puede");
+      continue;
+    }
+    if (c == 'z') {
+      const bool sale = !bano.activo() && banoLibre(ahora);
+      if (sale) {
+        bano.empezar(ahora);
+        atenderBano(ahora);
+      }
+      Serial.println(sale ? "Va al bano" : "Bano: ahora no se puede");
       continue;
     }
     if (c >= 'a' && c <= 'g') {
@@ -791,6 +873,11 @@ void actualizarToque(uint32_t ahora) {
     return;
   }
   if (nacimiento.presentando) {
+    consumirContacto = toqueAbajoAntes = abajo;
+    return;
+  }
+  if (!bano.atiende()) {
+    if (abajo && !toqueAbajoAntes) golpearBano(ahora);
     consumirContacto = toqueAbajoAntes = abajo;
     return;
   }
@@ -1037,7 +1124,7 @@ void aplicarVida(uint32_t ahora, Pose &p) {
   }
 
   const bool ocupado = animo.activo() || enTransicion || saltando || saltosRestantes > 0 || gesto != GESTO_NADA ||
-                       reaccion != REACCION_NADA || toqueAbajoAntes || juego.activo();
+                       reaccion != REACCION_NADA || toqueAbajoAntes || juego.activo() || bano.activo();
   if (!ocupado && emocion != MUY_TRISTE && plazoCumplido(ahora, proximaCuriosidad)) {
     elegirCuriosidad(ahora);
   }
@@ -1174,7 +1261,7 @@ void actualizarAnimo(uint32_t ahora) {
   const bool pausa = editor.abierto() || descanso.despertando || toqueAbajoAntes ||
                      reaccion != REACCION_NADA || enTransicion || saltando || saltosRestantes;
   const bool libre = !mensajes.actual && gesto == GESTO_NADA && curiosidad == CUR_NADA &&
-                     !digitalRead(BITO_PA_CTRL) && !juego.activo();
+                     !digitalRead(BITO_PA_CTRL) && !juego.activo() && !bano.activo();
   if (prioridad) ensayoPensativo = false;
   if (ensayoPensativo && !pausa && libre) {
     animo.pensar(ahora, BITO_TRISTE_MIN_MS);
@@ -1249,6 +1336,40 @@ void aplicarMerienda(uint32_t ahora, Pose &p) {
       p.bocaCurva = 0.95f;
       p.bocaAbierta = dt < Merienda::ACERCAR_MS + 1500 ? 0.55f : 0.f;
     }
+  }
+}
+
+void aplicarBano(uint32_t ahora, Pose &p) {
+  if (!bano.activo()) return;
+  const float ms = float(ahora - bano.desde);
+  if (bano.fase == Bano::APURO) {
+    // Se retuerce cada vez más rápido y mira hacia la salida.
+    const float u = suave(ms / 700.f);
+    const float ritmo = sinf(ms * 0.012f + ms * ms * 0.0000008f);
+    p.bodyDX += 5.f * ritmo * u;
+    p.bodyDY += 2.5f * fabsf(ritmo) * u;
+    p.squashX *= 1.f - 0.04f * u;
+    p.brazo = lerpf(p.brazo, -0.8f, u);
+    p.hojaAgite += 3.f * ritmo * u;
+    p.miradaX = lerpf(p.miradaX, -6.f, suave((ms - 1800.f) / 500.f));
+    p.bocaCurva = lerpf(p.bocaCurva, 0.05f, u);
+    p.bocaAncho = lerpf(p.bocaAncho, 20.f, u);
+  } else if (bano.fase == Bano::SALE || bano.fase == Bano::VUELVE) {
+    const bool vuelve = bano.fase == Bano::VUELVE;
+    const float paso = sinf(ms * (vuelve ? 0.010f : 0.014f));
+    const float u = suave((float(Bano::CAMINA_MS) - ms) / 500.f);
+    p.bodyDY -= 6.f * fabsf(paso) * u;
+    p.bodyDX += 3.f * paso * u;
+    p.hojaVaiven += (vuelve ? -4.f : 4.f) * u;
+    p.miradaX = (vuelve ? 6.f : -6.f) * u;
+    p.brazo = 0.25f * paso * u;
+    if (vuelve) p.bocaCurva = 1.f;
+  } else if (bano.fase == Bano::LAVADO && reaccion == REACCION_NADA) {
+    const float u = suave(ms / 400.f) * suave((float(Bano::LAVADO_MS) - ms) / 600.f);
+    p.brazo = lerpf(p.brazo, 0.35f + 0.12f * sinf(ms * 0.011f), u);
+    p.ojoFeliz = fmaxf(p.ojoFeliz, u);
+    if (u > 0.5f) p.ojoAbierto = 1.f;
+    p.bocaCurva = lerpf(p.bocaCurva, 1.f, u);
   }
 }
 
@@ -1355,6 +1476,7 @@ void actualizarAnimacion(uint32_t ahora) {
 
   aplicarRutina(ahora, p);
   aplicarMerienda(ahora, p);
+  aplicarBano(ahora, p);
   if (poseJuego.activo && reaccion == REACCION_NADA && !saltando) {
     const float peso = poseJuego.peso;
     p.miradaX = lerpf(p.miradaX, poseJuego.miradaX, peso);
@@ -1374,7 +1496,7 @@ void actualizarAnimacion(uint32_t ahora) {
   anotarHojaJuego(p);
   // El sensor no distingue un paseo de una mano: festejar solo si no hay nada en curso.
   if (paseo.enRegreso(ahora) && reaccion == REACCION_NADA && !juego.activo() &&
-      Merienda::escena().fase != Merienda::COMIDA) {
+      !bano.activo() && Merienda::escena().fase != Merienda::COMIDA) {
     const float u = suave(float(ahora - paseo.regresoDesde) / 700.f) *
                     (1.f - suave((float(ahora - paseo.regresoDesde) - 2800.f) / 1400.f));
     p.ojoFeliz = u;
@@ -1573,7 +1695,7 @@ void anotarHojaJuego(const Pose &p) {
 void actualizarMensajesYCanto(uint32_t ahora) {
   const bool ocupado = reaccion != REACCION_NADA || toqueAbajoAntes || enTransicion ||
                        saltando || saltosRestantes > 0 || gesto != GESTO_NADA ||
-                       juego.activo() || !AudioBito::permiteAutomatico(ahora);
+                       juego.activo() || bano.activo() || !AudioBito::permiteAutomatico(ahora);
   const Frase *anterior = mensajes.actual;
   const Emocion visible = animo.visible(emocion);
   const bool triste = visible == TRISTE || visible == MUY_TRISTE;
@@ -1608,7 +1730,18 @@ void actualizarMensajesYCanto(uint32_t ahora) {
     Canto tipo = triste ? CHIRP_SAD : (visible == MUY_CONTENTO ? CHIRP_HAPPY : CHIRP_IDLE);
     if (animo.gesto() == Animo::PIENSA) tipo = CHIRP_CURIOUS;
     const bool puedeCancion = visible == CONTENTO || visible == MUY_CONTENTO;
-    if (puedeCancion && --hastaCancion == 0) {
+    static int hastaInventada = BITO_INVENTADA_CADA;
+    const bool cancion = puedeCancion && --hastaCancion == 0;
+    if (cancion && --hastaInventada <= 0 && cantarInventada()) {
+      // Si todavía no terminó de componer, canta una de las suyas y prueba la próxima vez.
+      hastaInventada = BITO_INVENTADA_CADA;
+      hastaCancion = azarEntre(BITO_CANCION_CADA_MIN, BITO_CANCION_CADA_MAX);
+      ++cantidadCanciones;
+      ++cantidadCantosAutonomos;
+      programarCanto(ahora);
+      return;
+    }
+    if (cancion) {
       static Partituras::Turno turno;
       static bool turnoListo = false;
       if (!turnoListo) {
@@ -1637,9 +1770,25 @@ void actualizarMensajesYCanto(uint32_t ahora) {
   if (!mensajes.actual) return;
 
   const uint32_t edad = ahora - mensajes.desde;
-  const uint32_t restante = BITO_MENSAJE_MS - edad;
+  const uint32_t restante = mensajes.dura - edad;
   const float fase = suave(float(edad < restante ? edad : restante) / BITO_MENSAJE_ANIM_MS);
   cartelY = iround(lerpf(-BITO_CARTEL_ALTO - BITO_CARTEL_COLA, BITO_CARTEL_Y, fase));
+}
+
+void dibujarTexto(Adafruit_GFX &g, const LineaMensaje &linea, int arriba) {
+  int x = linea.x;
+  for (int i = 0; i < linea.cantidad; ++i) {
+    const GlifoBito &letra = *linea.letras[i];
+    int pixel = 0;
+    for (int fila = 0; fila < letra.alto; ++fila) {
+      for (int col = 0; col < letra.ancho; ++col, ++pixel) {
+        const uint8_t bloque = PIXELES_BITO[letra.offset + pixel / 4];
+        const uint8_t tinta = (bloque >> (2 * (pixel % 4))) & 3;
+        if (tinta) g.drawPixel(x + letra.x + col, arriba + linea.base + letra.y + fila, C_CARTEL[tinta]);
+      }
+    }
+    x += letra.avance;
+  }
 }
 
 void dibujarCartel(Adafruit_GFX &g) {
@@ -1651,20 +1800,7 @@ void dibujarCartel(Adafruit_GFX &g) {
                   BITO_CARTEL_ALTO, BITO_CARTEL_RADIO, C_CARTEL[0]);
   g.fillTriangle(centro - 7, borde, centro + 7, borde, centro, borde + BITO_CARTEL_COLA, C_CARTEL[0]);
 
-  const LineaMensaje &linea = mensajes.linea;
-  int x = linea.x;
-  for (int i = 0; i < linea.cantidad; ++i) {
-    const GlifoBito &letra = *linea.letras[i];
-    int pixel = 0;
-    for (int fila = 0; fila < letra.alto; ++fila) {
-      for (int col = 0; col < letra.ancho; ++col, ++pixel) {
-        const uint8_t bloque = PIXELES_BITO[letra.offset + pixel / 4];
-        const uint8_t tinta = (bloque >> (2 * (pixel % 4))) & 3;
-        if (tinta) g.drawPixel(x + letra.x + col, cartelY + linea.base + letra.y + fila, C_CARTEL[tinta]);
-      }
-    }
-    x += letra.avance;
-  }
+  dibujarTexto(g, mensajes.linea, cartelY);
 }
 
 Plantas::Copia copiaPlanta;
@@ -1675,13 +1811,49 @@ void dibujarPlanta(Lienzo &g, uint32_t ahora) {
   Plantas::planta(tela, copiaPlanta, Merienda::escena(), ahora, C_FONDO, C_SOMBRA);
 }
 
+// Cartelito de madera que queda en su lugar, y las burbujas de jabón al volver.
+void dibujarBano(Lienzo &g, uint32_t ahora) {
+  if (!bano.activo()) return;
+  Objetos::Tela tela{g.getBuffer(), g.width(), g.height(), g.origenY};
+  const float asoma = bano.cartel(ahora);
+  if (asoma > 0.01f) {
+    const int y = 108 + iround(150.f * (1.f - asoma));
+    const uint16_t borde = rgb565(0x7A, 0x4E, 0x2E), madera = rgb565(0xC8, 0x8E, 0x56);
+    g.fillEllipse(BITO_CENTER_X, BITO_SOMBRA_Y + 1, iround(34.f * asoma), 5, C_SOMBRA);
+    if (y < BITO_SOMBRA_Y) {
+      g.fillRect(BITO_CENTER_X - 7, y, 14, BITO_SOMBRA_Y - y, borde);
+      g.fillRect(BITO_CENTER_X - 5, y, 10, BITO_SOMBRA_Y - y, madera);
+    }
+    g.fillRoundRect(BITO_CENTER_X - 82, y, 164, 52, 10, borde);
+    g.fillRoundRect(BITO_CENTER_X - 79, y + 3, 158, 46, 8, madera);
+    g.fillRoundRect(BITO_CENTER_X - 73, y + 8, 146, 36, 6, C_CARTEL[0]);
+    dibujarTexto(g, cartelBano, y + 10);
+    for (int lado = -1; lado <= 1; lado += 2)
+      g.fillCircle(BITO_CENTER_X + lado * 76, y + 26, 2, borde);
+  }
+  if (bano.fase != Bano::LAVADO) return;
+  const float t = float(ahora - bano.desde) / 1000.f;
+  for (int i = 0; i < 10; ++i) {
+    // Salen de las dos manos, suben y se rompen.
+    const float u = t - 0.3f - 0.55f * float(i);
+    if (u <= 0.f || u >= 2.2f) continue;
+    const float lado = i & 1 ? 1.f : -1.f, manoY = juego.cuerpoY(158.f);
+    Juegos::Objeto o;
+    o.r = float(5 + (i * 5) % 7) * Juegos::suave(u / 0.5f);
+    o.x = BITO_CENTER_X + lado * (juego.escala * 84.f + 6.f + 7.f * u) + 3.f * sinf(u * 4.f + float(i));
+    o.y = manoY - 34.f * u;
+    o.rompe = clampf((u - 1.8f) / 0.4f, 0.f, 1.f);
+    Objetos::burbuja(tela, o, 1.f);
+  }
+}
+
 // Una vez por cuadro. BITO se corre a la izquierda mientras haya planta.
 void acomodarBito() {
   const bool planta = Merienda::escena().frutaVisible() && !descanso.dormido() &&
                       Vida::estado().etapa != Vida::HUEVO;
   corrimiento += ((planta ? -24.f - 4.f * (crecimiento.escala - 75) / 25.f : 0.f) - corrimiento) * 0.1f;
   if (!planta && corrimiento > -0.5f) corrimiento = 0.f;
-  lienzo->corre = iround(corrimiento);
+  lienzo->corre = iround(corrimiento) + bano.lugar(ultimoCuadro);
   if (planta) copiaPlanta.renovar(Merienda::escena(), ultimoCuadro, C_FONDO, C_SOMBRA);
   Merienda::mutableEscena().bocaX = BITO_CENTER_X + lienzo->corre;
   Merienda::mutableEscena().bocaY = BITO_SOMBRA_Y - (BITO_SOMBRA_Y - 168) * int(crecimiento.escala) / 100;
@@ -1880,6 +2052,7 @@ void actualizarCinta(uint32_t ahora) {
 }
 
 void atenderCargaCompleta(uint32_t ahora) {
+  if (bano.activo()) return;  // festeja al volver
   if (!Carga::consumirCelebracion()) return;
   if (descanso.dormido() || !sonidoPermitido || segundosLocales < 0) return;
   if (Vida::estado().etapa == Vida::HUEVO) {
@@ -1911,9 +2084,11 @@ void presentarCuadro() {
     } else {
       lienzo->escala = crecimiento.escala;
       lienzo->corre = corre;
-      dibujarBito(*lienzo, poseVisible);
+      if (bano.ausente()) lienzo->fillScreen(C_FONDO);
+      else dibujarBito(*lienzo, poseVisible);
       lienzo->escala = 100;
       lienzo->corre = 0;
+      dibujarBano(*lienzo, ultimoCuadro);
       dibujarPlanta(*lienzo, ultimoCuadro);
       if (!poseJuego.detras) dibujarJuego(*lienzo);
       if (nacimiento.presentando)
@@ -2073,6 +2248,7 @@ void cambiarRutina(uint32_t ahora, bool ajuste, bool dormia) {
     juego.cancelar(ahora, true);
     poseJuego = {};
     juegoPendienteToque = false;
+    bano.cancelar();
     compania.salirVigilia();
     Merienda::mutableEscena().ocultar(ahora);
     curiosidad = CUR_NADA;
@@ -2155,7 +2331,7 @@ void actualizarNacimiento(uint32_t ahora, bool nacio, bool editando) {
 
 void actualizarCrecimiento(uint32_t ahora) {
   const auto &f = Vida::estado();
-  const bool visible = !editor.abierto() && segundosLocales >= 0 &&
+  const bool visible = !editor.abierto() && segundosLocales >= 0 && !bano.activo() &&
                        descanso.etapa != Descanso::NOCHE && !descanso.despertando;
   const int previo = crecimiento.oro;
   if (crecimiento.actualizar(ahora, f.etapa, f.transformacionPendiente(), visible))
@@ -2211,7 +2387,7 @@ void loop() {
     else {
       const bool libre = reaccion == REACCION_NADA && !saltando && !enTransicion &&
                          !animo.activo() && gesto == GESTO_NADA &&
-                         AudioBito::permiteAutomatico(ahora);
+                         !bano.activo() && AudioBito::permiteAutomatico(ahora);
       const Merienda::Fase previa = Merienda::escena().fase;
       Merienda::mutableEscena().actualizar(ahora, Vida::estado().actividadMs, Vida::estado().etapa, libre);
       if (previa != Merienda::CRECE && Merienda::escena().fase == Merienda::CRECE) {
@@ -2315,7 +2491,9 @@ void loop() {
       compania.entrarVigilia(Vida::estado().actividadMs, ahora, azarEntre);
     if (vigiliaNormal) compania.actualizar(Vida::estado().actividadMs);
     atenderCambioModo(ahora);
-    const bool escenaLibre = BITO_JUEGOS && vigiliaNormal &&
+    if (vigiliaNormal && bano.actualizar(ahora, segundosLocales, banoLibre(ahora), azarEntre))
+      atenderBano(ahora);
+    const bool escenaLibre = BITO_JUEGOS && vigiliaNormal && !bano.activo() &&
         descanso.etapa != Descanso::SOMNOLENCIA && !Bateria::baja() &&
         reaccion == REACCION_NADA && !mensajes.actual && !animo.activo() &&
         !Merienda::escena().frutaVisible() &&
@@ -2348,7 +2526,10 @@ void loop() {
     poseJuego = juego.pose(ahora);
     actualizarAnimacion(ahora);
     ultimoCuadro = ahora;
-    if (!descanso.vigilia) actualizarMensajesYCanto(ahora);
+    if (!descanso.vigilia) {
+      actualizarMensajesYCanto(ahora);
+      inventar();
+    }
     // Repetir con las hojas de este cuadro y con lo que haya cancelado un cartel.
     poseJuego = juego.pose(ahora);
     presentarCuadro();

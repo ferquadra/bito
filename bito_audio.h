@@ -11,6 +11,8 @@ namespace AudioBito {
   bool disponible();
   bool permiteAutomatico(uint32_t ahora);
   void cantar(Canto tipo, bool interactivo = false);
+  // Canta una melodía ya compuesta. Solo si no suena nada.
+  bool cantarInventada(const Melodia &melodia);
   float apertura();
   bool consumirCancionCompleta();
 }

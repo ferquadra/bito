@@ -25,6 +25,10 @@ struct Frase {
 
 constexpr Frase FRASE_ENERGIA{"¡Ya tengo energía!", AFECTIVA, CUALQUIERA, GENERAL, AVISO};
 
+constexpr Frase FRASE_OCUPADO{"¡Ocupado!", ESPONTANEA, CUALQUIERA, GENERAL, AVISO};
+constexpr Frase FRASE_YA_VOY{"¡Ya voy!", ESPONTANEA, CUALQUIERA, GENERAL, AVISO};
+constexpr Frase FRASE_MANOS{"¡Me lavé las manos!", ESPONTANEA, CUALQUIERA, GENERAL, AVISO};
+
 constexpr Frase FRASES[] = {
   {"Necesito recargarme", ESPONTANEA, SOLO_BATERIA, GENERAL, AVISO},
   {"Tengo sueñito", ESPONTANEA, SOLO_CON_SUENO, GENERAL, AVISO},
@@ -118,7 +122,7 @@ struct Mensajes {
   using Azar = uint32_t (*)(uint32_t, uint32_t);
   const Frase *actual = nullptr;
   LineaMensaje linea;
-  uint32_t desde = 0, espera = 0;
+  uint32_t desde = 0, espera = 0, dura = BITO_MENSAJE_MS;
   uint32_t pausaMin = BITO_MENSAJE_MIN_MS, pausaMax = BITO_MENSAJE_MAX_MS;
 
   void programar(uint32_t ahora, Azar azar) {
@@ -153,10 +157,11 @@ struct Mensajes {
     return linea.preparar(actual->texto);
   }
 
-  bool pedirExacta(const Frase &frase, uint32_t ahora, bool cinta) {
+  bool pedirExacta(const Frase &frase, uint32_t ahora, bool cinta, uint32_t tiempo = BITO_MENSAJE_MS) {
     if (!acomodarFrase(frase, cinta)) return false;
     actual = &frase;
     desde = ahora;
+    dura = tiempo;
     return true;
   }
 
@@ -167,7 +172,7 @@ struct Mensajes {
                   bool conCancion = false, bool conMerienda = false,
                   bool permitirPedido = true) {
     if (actual) {
-      if (ahora - desde >= BITO_MENSAJE_MS) programar(ahora, azar);
+      if (ahora - desde >= dura) programar(ahora, azar);
       return;
     }
     if (ocupado || ahora - desde < espera) return;
@@ -208,6 +213,7 @@ struct Mensajes {
       if (!linea.preparar(elegida->texto)) continue;
       actual = elegida;
       desde = ahora;
+      dura = BITO_MENSAJE_MS;
       ultimas[2] = ultimas[1];
       ultimas[1] = ultimas[0];
       ultimas[0] = actual;

@@ -1,0 +1,2198 @@
+// BITO 1.7 · mascota virtual | Waveshare ESP32-C6-Touch-LCD-1.54
+// Vida autónoma, interacción táctil, mensajes y canto local.
+// Hall permanece intacto en ~/ESP32/Hall/. Sin red, captura ni microSD.
+
+#include <Arduino.h>
+#include <SPI.h>
+#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_ST7789.h>
+#include <math.h>
+#include <sys/time.h>
+#include <esp_attr.h>
+#include <esp_system.h>
+#include "bito_arranque.h"
+#include "bito_identidad.h"
+#include "bito_partitura.h"
+#include "bito_cascaron.h"
+#include "bito_crecimiento.h"
+#include "bito_reloj.h"
+#include "bito_descanso.h"
+#include "bito_suspension.h"
+#include "bito_energia.h"
+#include "bito_animo.h"
+#include "bito_tipos.h"
+#include "bito_config.h"
+#include "bito_toque.h"
+#include "bito_mensajes.h"
+#include "bito_audio.h"
+#include "bito_merienda.h"
+#include "bito_paseo.h"
+#include "bito_recuerdos.h"
+#include "bito_carga.h"
+#include "bito_cinta.h"
+
+constexpr int CLK_LCD = 1, MOSI_LCD = 2, DC_LCD = 3, RST_LCD = 4;
+constexpr int LUZ = 6, CS_LCD = 11, CS_SD = 17;
+constexpr int BOTON_MAS = 18, BOTON_MENOS = 9;
+RTC_DATA_ATTR HoraLocal reloj = {};
+EditorHora editor;
+Descanso descanso;
+bool consumirContacto = false;
+bool validarDespertar = false;
+bool refrescoCompleto = false;
+int segundosLocales = -1;
+bool sonidoPermitido = false;
+Vida::Secuencia nacimiento;
+Vida::Crecimiento crecimiento;
+uint64_t ultimoMimo = 0;
+bool frutaBloqueada = false;
+Paseo::Estado paseo;
+Cinta::Vista cinta;
+uint32_t celebraCargaHasta = 0;
+bool cartelConCinta = false;
+bool mostrarCinta = false;
+
+int64_t sistemaMs() {
+  timeval tv{};
+  if (gettimeofday(&tv, nullptr) != 0) return -1;
+  return int64_t(tv.tv_sec) * 1000 + tv.tv_usec / 1000;
+}
+constexpr int SDA_I2C = 8, SCL_I2C = 7, INT_TOUCH = 5;
+
+constexpr uint8_t CST816_ADDR = 0x15;
+constexpr uint8_t CST816_REG_DATOS = 0x01;
+constexpr uint8_t CST816_REG_CHIP_ID = 0xA7;
+constexpr uint8_t CST816_REG_SIN_REPOSO = 0xFE;
+constexpr uint8_t CST816_REG_MOVIMIENTO = 0xEC;
+constexpr uint8_t CST816_REG_IRQ = 0xFA;
+constexpr uint8_t CST816_REG_AUTORESET = 0xFB;
+constexpr int TOQUE_SOLTAR_MUESTRAS = 3;
+
+constexpr int PANTALLA = BITO_LCD_MAX + 1;
+constexpr int FRANJA_ALTO = 40;
+static_assert(BITO_CARTEL_Y + BITO_CARTEL_ALTO + BITO_CARTEL_COLA <= FRANJA_ALTO,
+              "El cartel debe entrar en la franja superior");
+constexpr uint32_t TRANSICION_MS = 420;
+constexpr uint32_t CUADRO_MS = 40;
+constexpr uint32_t DEMO_MS = 4000;
+
+Adafruit_ST7789 lcd(&SPI, CS_LCD, DC_LCD, RST_LCD);
+
+static uint16_t rgb565(uint8_t r, uint8_t g, uint8_t b) {
+  return uint16_t(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+}
+
+const uint16_t C_FONDO = rgb565(0x10, 0x29, 0x36);
+const uint16_t C_SOMBRA = rgb565(0x06, 0x14, 0x1D);
+uint16_t C_CUERPO, C_CONTORNO, C_PANZA, C_MEJILLA;
+static uint16_t colorPiel(uint32_t rgb) {
+  return rgb565(rgb >> 16, (rgb >> 8) & 255, rgb & 255);
+}
+uint16_t C_HOJA = rgb565(0xB5, 0xE9, 0x66);
+uint16_t C_HOJA2 = rgb565(0x95, 0xD7, 0x4E);
+const uint16_t C_CARA = rgb565(0x16, 0x34, 0x44);
+const uint16_t C_BOCA = rgb565(0x48, 0x2E, 0x43);
+const uint16_t C_LENGUA = rgb565(0xFF, 0x83, 0x93);
+const uint16_t C_LAGRIMA = rgb565(0x1A, 0xA8, 0xFF);
+const uint16_t C_LAGRIMA_BORDE = rgb565(0x06, 0x4E, 0x86);
+const uint16_t C_BLANCO = rgb565(0xFF, 0xFF, 0xFF);
+// Crema, dos tonos de suavizado de la letra y azul oscuro.
+const uint16_t C_CARTEL[] = {rgb565(255, 251, 233), rgb565(178, 196, 191),
+                             rgb565(101, 140, 149), rgb565(24, 85, 107)};
+
+static inline float bitoX(float localX, float dx) {
+  return float(BITO_CENTER_X) + (localX - 120.f) + dx;
+}
+static inline float bitoY(float localY, float dy) {
+  return localY + float(BITO_SHIFT_Y) + dy;
+}
+
+class Lienzo : public GFXcanvas16 {
+ public:
+  int16_t origenY;
+  int escala = 100;
+  Lienzo(uint16_t w, uint16_t h) : GFXcanvas16(w, h), origenY(0) {}
+
+  // Escalar solo al personaje, con los pies en el mismo suelo. El cartel,
+  // el reloj y el cascarón mantienen la resolución original.
+  int16_t px(int x) const { return escala == 100 ? x : BITO_CENTER_X + (x - BITO_CENTER_X) * escala / 100; }
+  int16_t py(int y) const { return escala == 100 ? y : BITO_SOMBRA_Y + (y - BITO_SOMBRA_Y) * escala / 100; }
+  void drawPixel(int16_t x, int16_t y, uint16_t color) override {
+    GFXcanvas16::drawPixel(px(x), py(y) - origenY, color);
+  }
+  void drawFastVLine(int16_t x, int16_t y, int16_t h, uint16_t color) override {
+    GFXcanvas16::drawFastVLine(px(x), py(y) - origenY, py(y + h - 1) - py(y) + 1, color);
+  }
+  void drawFastHLine(int16_t x, int16_t y, int16_t w, uint16_t color) override {
+    GFXcanvas16::drawFastHLine(px(x), py(y) - origenY, px(x + w - 1) - px(x) + 1, color);
+  }
+};
+
+Lienzo *lienzo = nullptr;
+bool lienzoCompleto = false;
+bool lienzoListo = false;
+bool touchListo = false;
+bool modoDemo = false;
+
+uint8_t toqueSoltarCuenta = 0;
+bool toqueAbajoAntes = false;
+uint32_t ultimaLecturaToque = 0;
+
+Emocion emocion = CONTENTO;
+Animo animo;
+bool ensayoPensativo = false;
+float juegoHoja = 0.f;
+Emocion emocionDesde = CONTENTO;
+Pose poseDesde;
+Pose poseVisible;
+bool enTransicion = false;
+uint32_t transicionDesde = 0;
+EstiloOjo estiloDesde = OJO_OVAL;
+EstiloOjo estiloHacia = OJO_OVAL;
+
+uint32_t ultimoCuadro = 0;
+uint32_t cuadros = 0, intervaloMaximo = 0;
+uint32_t cantidadCarteles = 0, cantidadCantosAutonomos = 0;
+uint32_t proximoParpadeo = 0;
+uint32_t parpadeoDesde = 0;
+uint32_t parpadeoDuracion = 140;
+bool parpadeando = false;
+bool dobleParpadeo = false;
+uint8_t parpadeosHechos = 0;
+uint32_t proximoDemo = 0;
+
+uint32_t respiroDesde = 0;
+uint32_t cicloRespiroMs = 3000;
+float respiroAmp = 2.4f;
+
+Curiosidad curiosidad = CUR_NADA;
+uint32_t curiosidadDesde = 0;
+uint32_t curiosidadDuracion = 0;
+uint32_t proximaCuriosidad = 0;
+float miradaPedidoX = 0;
+float miradaPedidoY = 0;
+float miradaActualX = 0;
+float miradaActualY = 0;
+float tiltPedido = 0;
+float tiltActual = 0;
+float hojaVaiven = 0;
+
+GestoEspontaneo gesto = GESTO_NADA;
+uint32_t gestoDesde = 0;
+uint32_t gestoDuracion = 0;
+uint32_t proximoGesto = 0;
+
+int saltosRestantes = 0;
+uint32_t saltoDesde = 0;
+bool saltando = false;
+
+Gota gotas[2];
+bool generarGotas = false;
+uint32_t llantoDesde = 0;
+
+int felicidad = BITO_FELICIDAD_INICIAL;
+Reaccion reaccion = REACCION_NADA;
+uint32_t reaccionDesde = 0;
+uint32_t reaccionDuracion = 0;
+uint32_t ultimaInteraccion = 0;
+uint32_t ultimoEventoFeliz = 0;
+uint32_t ultimoPasoRegreso = 0;
+int atencionX = 120;
+int atencionY = 120;
+
+Contacto contacto;
+PuntoToque inicioSensor{};
+constexpr int HISTORIAL_TOQUES = 8;
+char historialToques[HISTORIAL_TOQUES][80] = {};
+int siguienteToque = 0;
+uint32_t ultimaSuelta = 0;
+Mensajes mensajes;
+int cartelY = 0;
+uint32_t cantoDesde = 0, esperaCanto = 0;
+
+static float clampf(float v, float a, float b) {
+  return v < a ? a : (v > b ? b : v);
+}
+static float lerpf(float a, float b, float t) { return a + (b - a) * t; }
+static float suave(float t) {
+  t = clampf(t, 0.f, 1.f);
+  return t * t * (3.f - 2.f * t);
+}
+static int iround(float v) { return int(v + (v >= 0.f ? 0.5f : -0.5f)); }
+
+static uint32_t azarEntre(uint32_t a, uint32_t b) {
+  if (b <= a) return a;
+  return a + (esp_random() % (b - a + 1));
+}
+
+static uint32_t esperaCuriosidad() {
+  if (BITO_FAST_TEST) return azarEntre(BITO_CURIOSIDAD_MIN_MS_RAPIDO, BITO_CURIOSIDAD_MAX_MS_RAPIDO);
+  const int factor = Vida::rasgos().caracter == Vida::CURIOSO ? 85 : 100;
+  return azarEntre(BITO_CURIOSIDAD_MIN_MS, BITO_CURIOSIDAD_MAX_MS) * factor / 100 *
+         (descanso.etapa == Descanso::DIA ? 1 : 2);
+}
+
+static uint32_t esperaGesto() {
+  const int pausa = Vida::estado().etapa == Vida::VEJEZ ? 140 : 100;
+  if (BITO_FAST_TEST) return azarEntre(BITO_GESTO_MIN_MS_RAPIDO, BITO_GESTO_MAX_MS_RAPIDO) * pausa / 100;
+  if (descanso.etapa == Descanso::SOMNOLENCIA) return azarEntre(35000, 65000);
+  const int factor[] = {100, 120, 85, 100};
+  return azarEntre(BITO_GESTO_MIN_MS, BITO_GESTO_MAX_MS) * factor[Vida::rasgos().caracter] / 100 *
+         (descanso.etapa == Descanso::CALMA ? 2 : 1) * pausa / 100;
+}
+
+static bool ojosPuedenParpadear(const Pose &p) {
+  return p.ojoFeliz < 0.45f && p.ojoLlanto < 0.45f;
+}
+
+static EstiloOjo estiloDe(const Pose &p) {
+  if (p.ojoLlanto > 0.55f) return OJO_LLANTO;
+  if (p.ojoFeliz > 0.55f) return OJO_FELIZ;
+  return OJO_OVAL;
+}
+
+static Pose poseBase() {
+  Pose p{};
+  p.squashX = 1.f;
+  p.squashY = 1.f;
+  p.sombra = 1.f;
+  p.ojoAbierto = 1.f;
+  p.bocaAncho = 34.f;
+  p.bocaCurva = 0.72f;
+  return p;
+}
+
+static Pose poseDe(Emocion e) {
+  Pose p = poseBase();
+  switch (e) {
+    case MUY_CONTENTO:
+      p.ojoFeliz = 1.f;
+      p.ojoAbierto = 1.f;
+      p.bocaCurva = 1.f;
+      p.bocaAncho = 40.f;
+      break;
+    case SERIO:
+      p.ojoAbierto = 0.82f;
+      p.miradaY = 2.f;
+      p.cejaPlana = 1.f;
+      p.bocaCurva = 0.f;
+      p.bocaAncho = 22.f;
+      break;
+    case TRISTE:
+      p.bodyDY = 4.f;
+      p.brazo = -1.f;
+      p.hojaCaida = 0.72f;
+      p.miradaY = 3.2f;
+      p.cejaTriste = 0.75f;
+      p.brilloHumedo = 1.f;
+      p.bocaCurva = -0.78f;
+      p.bocaAncho = 28.f;
+      p.ojoAbierto = 0.9f;
+      break;
+    case MUY_TRISTE:
+      p.bodyDY = 5.f;
+      p.brazo = -1.f;
+      p.hojaCaida = 1.f;
+      p.ojoLlanto = 1.f;
+      p.cejaTriste = 1.f;
+      p.bocaCurva = -0.35f;
+      p.bocaAbierta = 0.78f;
+      p.bocaAncho = 30.f;
+      p.llanto = 1.f;
+      break;
+    case CONTENTO:
+    default:
+      break;
+  }
+  return p;
+}
+
+static Pose mezclar(const Pose &a, const Pose &b, float t) {
+  Pose p;
+  p.bodyDX = lerpf(a.bodyDX, b.bodyDX, t);
+  p.bodyDY = lerpf(a.bodyDY, b.bodyDY, t);
+  p.squashX = lerpf(a.squashX, b.squashX, t);
+  p.squashY = lerpf(a.squashY, b.squashY, t);
+  p.brazo = lerpf(a.brazo, b.brazo, t);
+  p.hojaCaida = lerpf(a.hojaCaida, b.hojaCaida, t);
+  p.hojaVaiven = lerpf(a.hojaVaiven, b.hojaVaiven, t);
+  p.hojaAgite = lerpf(a.hojaAgite, b.hojaAgite, t);
+  p.sombra = lerpf(a.sombra, b.sombra, t);
+  p.ojoAbierto = lerpf(a.ojoAbierto, b.ojoAbierto, t);
+  p.ojoFeliz = lerpf(a.ojoFeliz, b.ojoFeliz, t);
+  p.ojoLlanto = lerpf(a.ojoLlanto, b.ojoLlanto, t);
+  p.miradaX = lerpf(a.miradaX, b.miradaX, t);
+  p.miradaY = lerpf(a.miradaY, b.miradaY, t);
+  p.cejaPlana = lerpf(a.cejaPlana, b.cejaPlana, t);
+  p.cejaTriste = lerpf(a.cejaTriste, b.cejaTriste, t);
+  p.bocaCurva = lerpf(a.bocaCurva, b.bocaCurva, t);
+  p.bocaAbierta = lerpf(a.bocaAbierta, b.bocaAbierta, t);
+  p.bocaAncho = lerpf(a.bocaAncho, b.bocaAncho, t);
+  p.lengua = lerpf(a.lengua, b.lengua, t);
+  p.brilloHumedo = lerpf(a.brilloHumedo, b.brilloHumedo, t);
+  p.llanto = lerpf(a.llanto, b.llanto, t);
+  return p;
+}
+
+bool i2cLeer(uint8_t addr, uint8_t registro, uint8_t *datos, size_t cantidad) {
+  Wire.beginTransmission(addr);
+  Wire.write(registro);
+  if (Wire.endTransmission(false) != 0) return false;
+  if (Wire.requestFrom(addr, cantidad) != cantidad) return false;
+  for (size_t i = 0; i < cantidad; ++i) datos[i] = Wire.read();
+  return true;
+}
+
+bool i2cEscribir(uint8_t addr, uint8_t registro, uint8_t valor) {
+  Wire.beginTransmission(addr);
+  Wire.write(registro);
+  Wire.write(valor);
+  return Wire.endTransmission() == 0;
+}
+
+bool chipTouchConocido(uint8_t id) {
+  return id == 0xB4 || id == 0xB5 || id == 0xB6 || id == 0xB7 || id == 0x20;
+}
+
+bool iniciarTouch() {
+  Wire.begin(SDA_I2C, SCL_I2C);
+  pinMode(INT_TOUCH, INPUT);
+  delay(50);
+
+  uint8_t id = 0;
+  if (!i2cLeer(CST816_ADDR, CST816_REG_CHIP_ID, &id, 1) || !chipTouchConocido(id)) {
+    Serial.printf("CST816 no detectado (id=0x%02X)\n", id);
+    return false;
+  }
+
+  i2cEscribir(CST816_ADDR, CST816_REG_SIN_REPOSO, 0x01);
+  i2cEscribir(CST816_ADDR, CST816_REG_MOVIMIENTO, 0x06);
+  i2cEscribir(CST816_ADDR, CST816_REG_IRQ, 0x70);
+  i2cEscribir(CST816_ADDR, CST816_REG_AUTORESET, 0x00);
+  Serial.printf("CST816 listo (id=0x%02X)\n", id);
+  return true;
+}
+
+bool leerToque(int &x, int &y, bool &abajo) {
+  if (!touchListo) return false;
+
+  uint8_t d[6];
+  if (!i2cLeer(CST816_ADDR, CST816_REG_DATOS, d, 6)) return false;
+
+  const uint8_t dedos = d[1];
+  const uint8_t evento = d[2] >> 6;
+  const bool hayDedo = dedos != 0x00 && dedos != 0xFF && (dedos & 0x0F) == 1 && evento != 0x01;
+
+  if (hayDedo) {
+    const int rawX = ((d[2] & 0x0F) << 8) | d[3];
+    const int rawY = ((d[4] & 0x0F) << 8) | d[5];
+    if (BITO_DEBUG && !toqueAbajoAntes) inicioSensor = {rawX, rawY};
+    const PuntoToque punto = PuntoToque::desdeSensor(rawX, rawY);
+    x = punto.x;
+    y = punto.y;
+    toqueSoltarCuenta = 0;
+  } else {
+    // Durante la confirmación de suelta no repetir la última coordenada.
+    if (!toqueAbajoAntes || ++toqueSoltarCuenta < TOQUE_SOLTAR_MUESTRAS) return false;
+  }
+  abajo = hayDedo;
+  return true;
+}
+
+void pedirEmocion(Emocion nueva, uint32_t ahora) {
+  if (nueva == emocion && !enTransicion) return;
+  poseDesde = poseVisible;
+  emocionDesde = emocion;
+  emocion = nueva;
+  estiloDesde = estiloDe(poseDesde);
+  estiloHacia = estiloDe(poseDe(nueva));
+  enTransicion = true;
+  transicionDesde = ahora;
+  if (nueva == MUY_CONTENTO) {
+    saltosRestantes = 2;
+    saltando = false;
+  } else {
+    saltosRestantes = 0;
+    saltando = false;
+  }
+  if (nueva == MUY_TRISTE) {
+    generarGotas = true;
+    llantoDesde = ahora;
+  } else {
+    generarGotas = false;
+    for (int i = 0; i < 2; ++i) {
+      if (gotas[i].activa) gotas[i].vy += 1.6f;
+    }
+  }
+}
+
+void avanzarEmocion(uint32_t ahora) {
+  Emocion siguiente = CONTENTO;
+  switch (emocion) {
+    case CONTENTO:
+      siguiente = MUY_CONTENTO;
+      break;
+    case MUY_CONTENTO:
+      siguiente = SERIO;
+      break;
+    case SERIO:
+      siguiente = TRISTE;
+      break;
+    case TRISTE:
+      siguiente = MUY_TRISTE;
+      break;
+    case MUY_TRISTE:
+    default:
+      siguiente = CONTENTO;
+      break;
+  }
+  pedirEmocion(siguiente, ahora);
+}
+
+static int clampi(int v, int a, int b) {
+  return v < a ? a : (v > b ? b : v);
+}
+
+Emocion emocionDesdeFelicidad(int valor) {
+  if (Vida::estado().etapa == Vida::NINEZ) {
+    if (Bateria::baja()) return TRISTE;
+    return valor > 79 ? MUY_CONTENTO : CONTENTO;
+  }
+  if (valor <= 19) return MUY_TRISTE;
+  if (valor <= 39) return TRISTE;
+  if (valor <= 59) return SERIO;
+  if (valor <= 79) return CONTENTO;
+  return MUY_CONTENTO;
+}
+
+void ajustarFelicidad(int delta) {
+  felicidad = clampi(felicidad + delta, 0, 100);
+}
+
+void sincronizarEmocion(uint32_t ahora) {
+  if (BITO_DEBUG_EXPRESSIONS) return;
+  const Emocion deseada = emocionDesdeFelicidad(felicidad);
+  if (deseada != emocion) pedirEmocion(deseada, ahora);
+  if (deseada == MUY_TRISTE) generarGotas = (reaccion != REACCION_CARICIA && reaccion != REACCION_COSQUILLAS);
+}
+
+void iniciarReaccion(Reaccion nueva, uint32_t ahora, uint32_t duracion) {
+  reaccion = nueva;
+  reaccionDesde = ahora;
+  reaccionDuracion = duracion;
+  ultimaInteraccion = ahora;
+  if (nueva == REACCION_COSQUILLAS) {
+    saltosRestantes = 3;
+    saltando = false;
+  }
+  if (nueva == REACCION_CARICIA || nueva == REACCION_COSQUILLAS) generarGotas = false;
+  if (BITO_DEBUG) Serial.printf("Reaccion %u felicidad %d\n", unsigned(nueva), felicidad);
+}
+
+void terminarReaccion(uint32_t ahora) {
+  reaccion = REACCION_NADA;
+  poseDesde = poseVisible;
+  sincronizarEmocion(ahora);
+  if (!enTransicion) {
+    enTransicion = true;
+    transicionDesde = ahora;
+    estiloDesde = estiloDe(poseDesde);
+    estiloHacia = estiloDe(poseDe(emocion));
+  }
+}
+
+bool puedeEventoFeliz(uint32_t ahora) {
+  return ahora - ultimoEventoFeliz >= BITO_EVENTO_ESPERA_MS;
+}
+
+void reconocerCaricia(uint32_t ahora) {
+  if (animo.activo()) {
+    animo.programar(ahora, azarEntre);
+    proximaCuriosidad = ahora + esperaCuriosidad();
+    proximoGesto = ahora + esperaGesto();
+  }
+  if (puedeEventoFeliz(ahora)) {
+    ultimoEventoFeliz = ahora;
+    ajustarFelicidad(BITO_FELICIDAD_CARICIA);
+    Vida::cuidado();
+  }
+  iniciarReaccion(REACCION_CARICIA, ahora, BITO_CARICIA_MS);
+  AudioBito::cantar(CHIRP_AFFECTION, true);
+  if (BITO_DEBUG) Serial.printf("Caricia felicidad %d\n", felicidad);
+}
+
+void reconocerCosquillas(uint32_t ahora) {
+  if (puedeEventoFeliz(ahora)) {
+    ultimoEventoFeliz = ahora;
+    ajustarFelicidad(BITO_FELICIDAD_COSQUILLAS);
+    Vida::cuidado();
+  }
+  iniciarReaccion(REACCION_COSQUILLAS, ahora, BITO_COSQUILLAS_MS);
+  AudioBito::cantar(CHIRP_HAPPY, true);
+  if (BITO_DEBUG) Serial.printf("Cosquillas felicidad %d\n", felicidad);
+}
+
+void reconocerAtencion(uint32_t ahora, int x, int y) {
+  atencionX = x;
+  atencionY = y;
+  iniciarReaccion(REACCION_ATENCION, ahora, BITO_ATENCION_MS);
+  AudioBito::cantar(CHIRP_CURIOUS, true);
+  parpadeando = true;
+  parpadeoDesde = ahora;
+  parpadeoDuracion = 160;
+}
+
+const char *nombreToque() {
+  switch (contacto.resultado) {
+    case REACCION_CARICIA: return "CARICIA";
+    case REACCION_COSQUILLAS: return "COSQUILLAS";
+    case REACCION_ATENCION: return "ATENCION";
+    default: return "SIN GESTO";
+  }
+}
+
+void registrarToque(uint32_t ahora) {
+  if (!BITO_DEBUG) return;
+  ultimaSuelta = ahora;
+  char *linea = historialToques[siguienteToque];
+  snprintf(linea, sizeof(historialToques[0]), "%u %s raw=%d,%d LCD=%d,%d -> %d,%d %u ms F%d",
+           unsigned(contacto.desde), nombreToque(), inicioSensor.x, inicioSensor.y,
+           contacto.inicio.x, contacto.inicio.y,
+           contacto.posicion.x, contacto.posicion.y, unsigned(ahora - contacto.desde), felicidad);
+  siguienteToque = (siguienteToque + 1) % HISTORIAL_TOQUES;
+  Serial.println(linea);
+}
+
+void actualizarFelicidad(uint32_t ahora) {
+  if (BITO_DEBUG_EXPRESSIONS) return;
+  if (felicidad <= BITO_FELICIDAD_REPOSO) return;
+  const bool pico = felicidad > BITO_FELICIDAD_PICO;
+  const uint32_t calma = pico ? BITO_PICO_CALMA_MS
+                              : (BITO_FAST_TEST ? BITO_CALMA_REGRESO_MS_RAPIDO : BITO_CALMA_REGRESO_MS);
+  const uint32_t paso = pico ? BITO_PICO_PASO_MS
+                             : (BITO_FAST_TEST ? BITO_PASO_REGRESO_MS_RAPIDO : BITO_PASO_REGRESO_MS);
+  if (ahora - ultimaInteraccion < calma) return;
+  if (ahora - ultimoPasoRegreso < paso) return;
+  ultimoPasoRegreso = ahora;
+  ajustarFelicidad(-1);
+  if (reaccion == REACCION_NADA) sincronizarEmocion(ahora);
+}
+
+void atenderSerial(uint32_t ahora) {
+  // Volver a evaluar el horario incluso si llegan comandos continuamente.
+  for (int i = 0; i < 8 && Serial.available() > 0; ++i) {
+    const char c = char(Serial.read());
+    if (Arranque::comando(c, ahora, felicidad)) continue;
+    // Contadores acumulados para comparar dos muestras, sin activar el modo de prueba.
+    if (c == 'v') {
+      Bateria::informar(true);
+      continue;
+    }
+    if (c == '!') {
+      Arranque::informar();
+      Vida::informar();
+      Partituras::informar();
+      Merienda::informar();
+      Recuerdos::informar();
+      Serial.printf("paseo=%d regreso=%d\n", paseo.paseando, paseo.enRegreso(ahora));
+      Bateria::informar(false);
+      Suspension::informar();
+      Serial.printf("animo=%d fase_ms=%u ensayo_p=%d felicidad=%d\n", int(animo.fase),
+                    unsigned(animo.transcurrido), ensayoPensativo, felicidad);
+      Serial.printf("escala=%u oro=%u creciendo=%d\n", unsigned(crecimiento.escala),
+                    unsigned(crecimiento.oro), crecimiento.activo);
+      Serial.printf("BITO 1.7 ms=%u cuadros=%u max_ms=%u heap=%u min=%u bloque=%u "
+                    "touch=%d audio=%d carteles=%u visible=%d cantos_idle=%u rapido=%d\n",
+                    unsigned(ahora), unsigned(cuadros), unsigned(intervaloMaximo),
+                    unsigned(ESP.getFreeHeap()), unsigned(ESP.getMinFreeHeap()),
+                    unsigned(ESP.getMaxAllocHeap()), touchListo, AudioBito::disponible(),
+                    unsigned(cantidadCarteles), mensajes.actual != nullptr,
+                    unsigned(cantidadCantosAutonomos), BITO_FAST_TEST);
+      Serial.printf("rutina=%d luz=%d despertar=%d vigilia=%d ", int(descanso.etapa), digitalRead(LUZ),
+                    descanso.despertando, descanso.vigilia);
+      Serial.printf("segundos_dia=%d ajuste=%d sonido=%d PA=%d\n", segundosLocales,
+                    int(editor.campo), sonidoPermitido, digitalRead(BITO_PA_CTRL));
+      Carga::informar();
+      continue;
+    }
+    if (BITO_CARGA_SIMULAR && (c == 'r' || c == 's' || c == 't' || c == 'u' || c == 'w')) {
+      Carga::simular(c, ahora);
+      Carga::informar();
+      continue;
+    }
+    if (c == 'm' && descanso.etapa != Descanso::NOCHE) {
+      Suspension::probarMovimiento();
+      continue;
+    }
+    if (editor.abierto() || descanso.dormido() || Vida::estado().etapa == Vida::HUEVO ||
+        nacimiento.presentando) continue;
+    if (Vida::estado().etapa == Vida::NINEZ && (c == 'p' || c == '1' || c == '2')) continue;
+    if (c == 'p') {
+      ensayoPensativo = descanso.etapa == Descanso::DIA && !Bateria::baja() &&
+                        emocion != MUY_TRISTE && !animo.activo();
+      Serial.println(ensayoPensativo ? "Ensayo al quedar libre" : "Ensayo no disponible");
+      continue;
+    }
+    if (c >= 'a' && c <= 'g') {
+      if ((c == 'a' || c == 'g') && animo.visible(emocion) >= SERIO) continue;
+      AudioBito::cantar(Canto(c - 'a'), true);
+      continue;
+    }
+    if (c >= 'h' && c <= 'j') {
+      if (animo.visible(emocion) >= SERIO) continue;
+      Partituras::pedirVariante(1);
+      Partituras::pedirFragmento(false);
+      AudioBito::cantar(Canto(TEMA_1 + (c - 'h')), true);
+      continue;
+    }
+    if (c >= 'k' && c <= 'q') {
+      if (animo.visible(emocion) >= SERIO) continue;
+      Partituras::pedirVariante(2 + (c - 'k'));
+      Partituras::pedirFragmento(false);
+      AudioBito::cantar(TEMA_1, true);
+      continue;
+    }
+    if (c == 'u') {
+      if (animo.visible(emocion) >= SERIO) continue;
+      static int pasoOido = 0;
+      static uint32_t mezclaOido = 0;
+      if (!mezclaOido) mezclaOido = esp_random() | 1u;
+      int tema = 0, variante = 1;
+      bool fragmento = false;
+      if (!Partituras::piezaOido(pasoOido, mezclaOido, tema, variante, fragmento)) {
+        pasoOido = 0;
+        mezclaOido = esp_random() | 1u;
+        Partituras::piezaOido(pasoOido, mezclaOido, tema, variante, fragmento);
+      }
+      Partituras::pedirVariante(variante);
+      Partituras::pedirFragmento(fragmento);
+      Serial.printf("oido=%d tema=%d variante=%d fragmento=%d\n", pasoOido, tema + 1, variante, fragmento);
+      AudioBito::cantar(Canto(TEMA_1 + tema), true);
+      pasoOido = pasoOido >= 11 ? 0 : pasoOido + 1;
+      continue;
+    }
+    if (BITO_DEBUG && c == '?') {
+      Serial.println("Historial tactil:");
+      for (int i = 0; i < HISTORIAL_TOQUES; ++i) {
+        const char *linea = historialToques[(siguienteToque + i) % HISTORIAL_TOQUES];
+        if (*linea) Serial.println(linea);
+      }
+      continue;
+    }
+    if (c == '1') felicidad = 10;
+    else if (c == '2') felicidad = 30;
+    else if (c == '3') felicidad = 50;
+    else if (c == '4' || c == '0' || c == 'r') felicidad = 70;
+    else if (c == '5') felicidad = 90;
+    else continue;
+    ensayoPensativo = false;
+    animo.programar(ahora, azarEntre);
+    reaccion = REACCION_NADA;
+    sincronizarEmocion(ahora);
+    Serial.printf("felicidad %d\n", felicidad);
+  }
+}
+
+void actualizarToque(uint32_t ahora) {
+  if (editor.abierto() && !touchListo) return;
+  if (modoDemo) {
+    if (plazoCumplido(ahora, proximoDemo)) {
+      avanzarEmocion(ahora);
+      proximoDemo = ahora + DEMO_MS;
+    }
+    return;
+  }
+
+  if (ahora - ultimaLecturaToque < BITO_TOQUE_MUESTREO_MS) return;
+  ultimaLecturaToque = ahora;
+  int x = 0, y = 0;
+  bool abajo = false;
+  if (!leerToque(x, y, abajo)) return;
+
+  if (editor.abierto()) {
+    consumirContacto = false;
+    toqueAbajoAntes = abajo;
+    const int minuto = editor.tocar(abajo, ahora);
+    if (minuto >= 0) {
+      const int64_t instante = sistemaMs();
+      reloj.fijar(minuto, instante);
+      segundosLocales = reloj.segundoDelDia(instante);
+      if (segundosLocales < 0) editor.abrir(-1, ahora, false);
+    }
+    return;
+  }
+
+  if (descanso.dormido() || consumirContacto) {
+    consumirContacto = toqueAbajoAntes = abajo;
+    return;
+  }
+  descanso.interactuar(ahora);
+  if (Vida::estado().etapa == Vida::HUEVO) {
+    // Cada toque cuenta y mueve el huevo. Diez toques adelantan el nacimiento.
+    if (abajo) {
+      const bool dentro = x >= 60 && x <= 180 && y >= 75 && y <= 230;
+      if (!dentro) consumirContacto = true;
+      else if (!toqueAbajoAntes) {
+        contacto.iniciar(x, y, ahora);
+        ultimoMimo = Vida::estado().edadMs;
+        Vida::cuidado();
+      } else if (contacto.resultado == REACCION_NADA) {
+        contacto.acariciar(x, y);
+      }
+    }
+    toqueAbajoAntes = abajo;
+    return;
+  }
+  if (nacimiento.presentando) {
+    consumirContacto = toqueAbajoAntes = abajo;
+    return;
+  }
+  if (abajo && crecimiento.escala != 100) {
+    x = crecimiento.local(x, BITO_CENTER_X);
+    y = crecimiento.local(y, BITO_SOMBRA_Y);
+  }
+  if (Merienda::escena().aceptaFruta()) {
+    if (frutaBloqueada) {
+      if (!abajo) frutaBloqueada = false;
+      toqueAbajoAntes = abajo;
+      return;
+    }
+    const bool empezoEnFruta = toqueAbajoAntes &&
+        Merienda::escena().enFruta(contacto.inicio.x, contacto.inicio.y, ahora);
+    if (abajo && (Merienda::escena().enFruta(x, y, ahora) || empezoEnFruta)) {
+      if (!toqueAbajoAntes) contacto.iniciar(x, y, ahora);
+      else {
+        const Reaccion evento = contacto.mover(x, y);
+        if (evento == REACCION_CARICIA) reconocerCaricia(ahora);
+        if (evento == REACCION_COSQUILLAS) reconocerCosquillas(ahora);
+      }
+      toqueAbajoAntes = true;
+      return;
+    }
+    // Un toque breve alcanza. Al soltar, el CST816 ya no entrega coordenadas.
+    if (!abajo && empezoEnFruta &&
+        ahora - contacto.desde <= BITO_TOQUE_BREVE_MS &&
+        abs(contacto.posicion.x - contacto.inicio.x) +
+                abs(contacto.posicion.y - contacto.inicio.y) <= 28 &&
+        contacto.resultado == REACCION_NADA) {
+      Merienda::mutableEscena().empezarComida(ahora);
+      toqueAbajoAntes = false;
+      return;
+    }
+  } else if (!abajo) {
+    frutaBloqueada = false;
+  }
+  if (BITO_DEBUG_EXPRESSIONS) {
+    if (abajo && !toqueAbajoAntes) avanzarEmocion(ahora);
+    toqueAbajoAntes = abajo;
+    return;
+  }
+
+  if (abajo && !toqueAbajoAntes) {
+    contacto.iniciar(x, y, ahora);
+  } else if (abajo) {
+    const Reaccion evento = contacto.mover(x, y);
+    if (evento == REACCION_CARICIA) reconocerCaricia(ahora);
+    if (evento == REACCION_COSQUILLAS) reconocerCosquillas(ahora);
+  } else {
+    if (contacto.soltar(ahora) == REACCION_ATENCION)
+      reconocerAtencion(ahora, contacto.inicio.x, contacto.inicio.y);
+    registrarToque(ahora);
+  }
+
+  toqueAbajoAntes = abajo;
+}
+
+void actualizarGotas(uint32_t ahora, const Pose &pose) {
+  const float ojoY = bitoY(119.f, pose.bodyDY + pose.miradaY);
+  for (int i = 0; i < 2; ++i) {
+    Gota &g = gotas[i];
+    const float origenX = bitoX(i == 0 ? 80.f : 160.f, pose.bodyDX);
+    const float origenY = ojoY + 16.f;
+
+    if (!g.activa) {
+      if (!generarGotas) continue;
+      const uint32_t fase =
+          (ahora - llantoDesde + uint32_t(i) * BITO_LAGRIMA_DESFASE_MS) % BITO_LAGRIMA_CICLO_MS;
+      if (fase < ahora - ultimoCuadro) {
+        g.activa = true;
+        g.x = origenX;
+        g.y = origenY;
+        g.vy = 0.f;
+        g.escala = 0.22f;
+        g.vida = 1.f;
+      }
+      continue;
+    }
+
+    if (g.escala < 1.f) {
+      g.escala = clampf(g.escala + 0.07f, 0.22f, 1.f);
+      g.x = origenX;
+      g.y = origenY + 6.f * g.escala;
+      g.vy = 0.25f;
+    } else {
+      g.vy += generarGotas ? 0.16f : 0.28f;
+      g.y += g.vy;
+      g.x += (i == 0 ? -0.12f : 0.12f);
+    }
+
+    g.vida -= generarGotas ? 0.010f : 0.040f;
+    if (g.y > float(BITO_GROUND_Y - 2) || g.vida <= 0.f) g.activa = false;
+  }
+}
+
+void elegirCuriosidad(uint32_t ahora) {
+  const uint8_t opcion = uint8_t(esp_random() % 7);
+  curiosidad = Curiosidad(opcion == 0 ? CUR_FRENTE : opcion);
+  if (emocion == SERIO && (esp_random() % 3) != 0) curiosidad = CUR_FRENTE;
+  if (emocion == TRISTE && curiosidad == CUR_ARRIBA) curiosidad = CUR_ABAJO;
+  curiosidadDesde = ahora;
+  curiosidadDuracion = azarEntre(1400, 2800);
+  proximaCuriosidad = ahora + curiosidadDuracion + esperaCuriosidad();
+
+  miradaPedidoX = 0.f;
+  miradaPedidoY = 0.f;
+  tiltPedido = 0.f;
+  switch (curiosidad) {
+    case CUR_IZQUIERDA:
+      miradaPedidoX = -6.f;
+      break;
+    case CUR_DERECHA:
+      miradaPedidoX = 6.f;
+      break;
+    case CUR_ARRIBA:
+      miradaPedidoY = -4.f;
+      break;
+    case CUR_ABAJO:
+      miradaPedidoY = 4.f;
+      break;
+    case CUR_TILT:
+      tiltPedido = (esp_random() & 1) ? 5.f : -5.f;
+      miradaPedidoX = tiltPedido * 0.6f;
+      break;
+    case CUR_FRENTE:
+    case CUR_NADA:
+    default:
+      break;
+  }
+  if (BITO_DEBUG) Serial.printf("Curiosidad %u\n", unsigned(curiosidad));
+}
+
+void elegirGesto(uint32_t ahora) {
+  GestoEspontaneo candidatos[8];
+  int n = 0;
+  if (Bateria::baja() || descanso.etapa == Descanso::SOMNOLENCIA) {
+    candidatos[n++] = GESTO_BOSTEZO;
+  } else if (emocion == CONTENTO || emocion == MUY_CONTENTO) {
+    candidatos[n++] = GESTO_BRAZOS;
+    candidatos[n++] = GESTO_HOJAS;
+    if (descanso.etapa == Descanso::DIA) candidatos[n++] = GESTO_SALTO;
+    candidatos[n++] = GESTO_BALANCEO;
+    candidatos[n++] = GESTO_ESTIRAR;
+    candidatos[n++] = GESTO_BOSTEZO;
+    candidatos[n++] = GESTO_SONRISA;
+    if (Vida::rasgos().caracter == Vida::CARINOSO) candidatos[n++] = GESTO_SONRISA;
+  } else if (emocion == SERIO) {
+    candidatos[n++] = GESTO_HOJAS;
+    candidatos[n++] = GESTO_BALANCEO;
+    candidatos[n++] = GESTO_ESTIRAR;
+    candidatos[n++] = GESTO_BOSTEZO;
+  } else if (emocion == TRISTE) {
+    candidatos[n++] = GESTO_HOJAS;
+    candidatos[n++] = GESTO_BALANCEO;
+  }
+
+  if (n == 0) {
+    proximoGesto = ahora + esperaGesto();
+    return;
+  }
+
+  gesto = candidatos[esp_random() % n];
+  gestoDesde = ahora;
+  switch (gesto) {
+    case GESTO_SALTO:
+      gestoDuracion = 380;
+      if (!saltando) {
+        saltosRestantes = 1;
+        saltando = false;
+      }
+      break;
+    case GESTO_BOSTEZO:
+      gestoDuracion = 1500;
+      break;
+    case GESTO_ESTIRAR:
+      gestoDuracion = 1300;
+      break;
+    case GESTO_SONRISA:
+      gestoDuracion = 1600;
+      break;
+    case GESTO_BRAZOS:
+      gestoDuracion = 1400;
+      break;
+    case GESTO_HOJAS:
+      gestoDuracion = 1200;
+      break;
+    case GESTO_BALANCEO:
+    default:
+      gestoDuracion = 1700;
+      break;
+  }
+  if (Vida::estado().etapa == Vida::VEJEZ) gestoDuracion = gestoDuracion * 3 / 2;
+  proximoGesto = ahora + gestoDuracion + esperaGesto();
+  if (BITO_DEBUG) Serial.printf("Gesto %u\n", unsigned(gesto));
+}
+
+void aplicarVida(uint32_t ahora, Pose &p) {
+  if (ahora - respiroDesde >= cicloRespiroMs) {
+    respiroDesde = ahora;
+    cicloRespiroMs = azarEntre(BITO_RESPIRO_MIN_MS, BITO_RESPIRO_MAX_MS);
+    respiroAmp = 3.0f + float(esp_random() % 11) * 0.1f;
+  }
+  const float fase = float(ahora - respiroDesde) / float(cicloRespiroMs);
+  const float respiracion = respiroAmp * sinf(fase * 2.f * float(M_PI));
+  p.bodyDY += respiracion;
+  p.squashY *= 1.f + respiracion * 0.012f;
+  p.squashX *= 1.f - respiracion * 0.006f;
+
+  if (ojosPuedenParpadear(p) && gesto != GESTO_BOSTEZO) {
+    if (!parpadeando && plazoCumplido(ahora, proximoParpadeo)) {
+      parpadeando = true;
+      parpadeoDesde = ahora;
+      parpadeoDuracion = azarEntre(BITO_PARPADEO_DUR_MIN_MS, BITO_PARPADEO_DUR_MAX_MS);
+      if (parpadeosHechos == 0) dobleParpadeo = (esp_random() % 7) == 0;
+    }
+    if (parpadeando) {
+      const uint32_t dt = ahora - parpadeoDesde;
+      if (dt >= parpadeoDuracion) {
+        parpadeando = false;
+        ++parpadeosHechos;
+        if (dobleParpadeo && parpadeosHechos == 1) {
+          proximoParpadeo = ahora + 90;
+        } else {
+          parpadeosHechos = 0;
+          dobleParpadeo = false;
+          proximoParpadeo = ahora + azarEntre(BITO_PARPADEO_ESPERA_MIN_MS, BITO_PARPADEO_ESPERA_MAX_MS);
+        }
+      } else {
+        const float u = float(dt) / float(parpadeoDuracion);
+        const float cierre = u < 0.5f ? (u * 2.f) : (2.f - u * 2.f);
+        p.ojoAbierto *= (1.f - cierre);
+      }
+    }
+  } else {
+    parpadeando = false;
+    parpadeosHechos = 0;
+  }
+
+  const bool ocupado = animo.activo() || enTransicion || saltando || saltosRestantes > 0 || gesto != GESTO_NADA ||
+                       reaccion != REACCION_NADA || toqueAbajoAntes;
+  if (!ocupado && emocion != MUY_TRISTE && plazoCumplido(ahora, proximaCuriosidad)) {
+    elegirCuriosidad(ahora);
+  }
+  if (curiosidad != CUR_NADA && ahora - curiosidadDesde >= curiosidadDuracion) {
+    curiosidad = CUR_NADA;
+    miradaPedidoX = 0.f;
+    miradaPedidoY = 0.f;
+    tiltPedido = 0.f;
+  }
+  if (emocion == MUY_TRISTE || emocion == MUY_CONTENTO) {
+    miradaPedidoX = 0.f;
+    miradaPedidoY = 0.f;
+    tiltPedido = 0.f;
+  }
+
+  miradaActualX = lerpf(miradaActualX, miradaPedidoX, 0.16f);
+  miradaActualY = lerpf(miradaActualY, miradaPedidoY, 0.16f);
+  tiltActual = lerpf(tiltActual, tiltPedido, 0.12f);
+  p.miradaX += miradaActualX;
+  p.miradaY += miradaActualY;
+  p.bodyDX += tiltActual;
+  hojaVaiven = lerpf(hojaVaiven, miradaActualX * 0.7f + tiltActual * 0.4f, 0.08f);
+  p.hojaVaiven = hojaVaiven;
+
+  if (!ocupado && emocion != MUY_TRISTE && plazoCumplido(ahora, proximoGesto)) {
+    elegirGesto(ahora);
+  }
+  if (gesto != GESTO_NADA) {
+    const uint32_t dt = ahora - gestoDesde;
+    if (dt >= gestoDuracion) {
+      gesto = GESTO_NADA;
+    } else {
+      const float u = float(dt) / float(gestoDuracion);
+      const float onda = sinf(u * float(M_PI));
+      switch (gesto) {
+        case GESTO_BRAZOS:
+          p.brazo += 0.55f * sinf(u * 4.f * float(M_PI));
+          break;
+        case GESTO_HOJAS:
+          p.hojaAgite = 8.f * sinf(u * 6.f * float(M_PI));
+          break;
+        case GESTO_BALANCEO:
+          p.bodyDX += 5.5f * sinf(u * 2.f * float(M_PI));
+          p.hojaVaiven += 3.4f * sinf(u * 2.f * float(M_PI) - 0.6f);
+          if (Vida::estado().etapa == Vida::NINEZ) {
+            // Un traspié corto: levanta los brazos y se endereza.
+            const float paso = onda * sinf(u * 5.f * float(M_PI));
+            p.bodyDX += 5.f * paso;
+            p.bodyDY += 3.f * fabsf(paso);
+            p.brazo += .55f * onda;
+          }
+          break;
+        case GESTO_ESTIRAR:
+          p.squashY *= 1.f + 0.10f * onda;
+          p.squashX *= 1.f - 0.05f * onda;
+          p.bodyDY -= 4.f * onda;
+          p.brazo += 0.40f * onda;
+          break;
+        case GESTO_BOSTEZO:
+          if (ojosPuedenParpadear(p)) p.ojoAbierto *= lerpf(1.f, 0.18f, onda);
+          p.bocaAbierta = onda;
+          p.bocaAncho = lerpf(p.bocaAncho, 26.f, onda);
+          p.lengua = 0.f;
+          p.bodyDY -= 1.2f * onda;
+          break;
+        case GESTO_SONRISA:
+          p.bocaCurva = clampf(p.bocaCurva + 0.35f * onda, -1.f, 1.f);
+          p.bocaAncho = lerpf(p.bocaAncho, 38.f, onda);
+          break;
+        case GESTO_SALTO:
+        case GESTO_NADA:
+        default:
+          break;
+      }
+    }
+  }
+}
+
+Pose poseDormida(uint32_t tiempo) {
+  Pose p = poseBase();
+  const float aire = sinf(float(tiempo % 5600) * 2.f * float(M_PI) / 5600.f);
+  p.ojoAbierto = 0.f;
+  p.bocaAncho = 19.f;
+  p.bocaCurva = 0.38f;
+  p.bodyDY = 4.f + 1.6f * aire;
+  p.squashX = 1.04f + aire * 0.008f;
+  p.squashY = 0.94f - aire * 0.015f;
+  p.hojaCaida = 0.95f + aire * 0.05f;
+  p.brazo = -0.7f;
+  return p;
+}
+
+void aplicarRutina(uint32_t ahora, Pose &p) {
+  const uint32_t dt = ahora - descanso.desde;
+  const uint32_t regreso = descanso.regresoMs(ahora);
+  if (regreso) {
+    // Últimos cinco segundos: cabeceo, bostezo y reposo con los ojos cerrados.
+    const float ms = float(regreso);
+    const float cabeceo = suave(ms / 700.f) * (1.f - suave((ms - 700.f) / 550.f));
+    const float bostezo = suave((ms - 750.f) / 700.f) * (1.f - suave((ms - 1650.f) / 800.f));
+    p.bodyDY += 4.f * cabeceo - 2.f * bostezo;
+    p.miradaY += 3.f * cabeceo;
+    p.ojoAbierto *= (1.f - 0.85f * cabeceo) * (1.f - 0.9f * bostezo);
+    p.hojaCaida = lerpf(p.hojaCaida, 0.85f, suave(ms / 1800.f));
+    p.bocaAncho = lerpf(p.bocaAncho, 21.f, bostezo);
+    p.bocaAbierta = bostezo;
+    p.lengua = 0.f;
+    p = mezclar(p, poseDormida(regreso), suave((ms - 1700.f) / 1100.f));
+    return;
+  }
+  if (reaccion != REACCION_NADA || saltando || enTransicion) return;
+  if (descanso.despertando) {
+    const float t = float(dt) / Descanso::DESPERTAR_MS;
+    const float estirar = sinf(float(M_PI) * t);
+    p = mezclar(poseDormida(0), p, suave((t - 0.12f) / 0.82f));
+    p.brazo += 1.12f * estirar;
+    p.bodyDY -= 5.f * estirar;
+    p.squashY += 0.1f * estirar;
+  } else if (descanso.etapa == Descanso::SOMNOLENCIA && p.llanto < 0.1f) {
+    const float fase = float(dt % 18000);
+    const float cabeceo = suave((fase - 5000) / 1800) * (1.f - suave((fase - 7600) / 900));
+    p.ojoAbierto *= 0.78f * (1.f - cabeceo);
+    p.bodyDY += 4.f * cabeceo;
+    p.miradaY += 3.f * cabeceo;
+    p.hojaCaida = lerpf(p.hojaCaida, 1.f, 0.45f + 0.5f * cabeceo);
+  }
+}
+
+void actualizarAnimo(uint32_t ahora) {
+  const bool anterior = animo.activo();
+  const bool prioridad = Vida::estado().etapa < Vida::JUVENTUD ||
+                         descanso.etapa == Descanso::NOCHE || descanso.etapa == Descanso::SOMNOLENCIA ||
+                         Bateria::baja() || emocion == MUY_TRISTE || modoDemo || BITO_DEBUG_EXPRESSIONS;
+  const bool pausa = editor.abierto() || descanso.despertando || toqueAbajoAntes ||
+                     reaccion != REACCION_NADA || enTransicion || saltando || saltosRestantes;
+  const bool libre = !mensajes.actual && gesto == GESTO_NADA && curiosidad == CUR_NADA &&
+                     !digitalRead(BITO_PA_CTRL);
+  if (prioridad) ensayoPensativo = false;
+  if (ensayoPensativo && !pausa && libre) {
+    animo.pensar(ahora, BITO_TRISTE_MIN_MS);
+    ensayoPensativo = false;
+  } else {
+    animo.actualizar(ahora, prioridad, pausa, libre, azarEntre);
+  }
+  if (anterior && !animo.activo()) {
+    proximaCuriosidad = ahora + esperaCuriosidad();
+    proximoGesto = ahora + esperaGesto();
+  }
+}
+
+Pose poseAnimo() {
+  const Pose base = poseDe(emocion);
+  juegoHoja = 0.f;
+  if (!animo.activo()) return base;
+  const float ms = float(animo.transcurrido);
+  const bool vuelve = animo.fase == Animo::RECUPERA;
+  const float peso = vuelve ? 1.f - suave(ms / BITO_RECUPERAR_MS) : suave(ms / 1200.f);
+  Pose p = poseDe(animo.visible(emocion));
+  if (animo.gesto() == Animo::EXPLORA) {
+    const float recorrido = vuelve ? BITO_EXPLORAR_MS + ms : ms;
+    p.miradaX = 6.f * sinf(recorrido * 0.0009f);
+    p.bodyDX = p.miradaX * 0.75f;
+    p.miradaY = -3.f;
+    p.brazo = 0.22f;
+  } else {
+    Pose pensando = poseDe(SERIO);
+    pensando.miradaY = 5.f;
+    pensando.miradaX = -3.f;
+    pensando.hojaCaida = 0.24f;
+    pensando.cejaPlana = 0.f;
+    pensando.bocaCurva = 0.18f;
+    if (animo.gesto() == Animo::PIENSA) {
+      p = pensando;
+      if (!vuelve) juegoHoja = 7.f * peso * suave((BITO_PENSATIVO_MS - ms) / 1700.f) *
+                               sinf(ms * 0.004f) * (0.5f + 0.5f * sinf(ms * 0.001f));
+    } else if (!vuelve) {
+      return mezclar(pensando, p, suave(ms / 2400.f));
+    }
+  }
+  return mezclar(base, p, peso);
+}
+
+void aplicarMerienda(uint32_t ahora, Pose &p) {
+  const Merienda::Escena &m = Merienda::escena();
+  if (m.fase == Merienda::CALMA || reaccion != REACCION_NADA) return;
+  const uint32_t dt = ahora - m.desde;
+  if (m.fase == Merienda::INDICIO) {
+    const float u = suave(float(dt) / 400.f) * (1.f - suave((float(dt) - 1500.f) / 500.f));
+    p.miradaY += 5.f * u;
+    p.brazo = lerpf(p.brazo, -0.15f, u);
+    p.hojaCaida += 0.12f * u;
+    if ((dt / 700) & 1) p.hojaAgite += 2.4f * u;
+  } else if (m.fase == Merienda::CRECE || m.fase == Merienda::ESPERA) {
+    p.brazo = 0.12f;
+    p.miradaX = 6.f;
+    p.miradaY = 3.f;
+    p.hojaAgite += m.fase == Merienda::CRECE ? 1.6f : 0.8f;
+  } else if (m.fase == Merienda::COMIDA) {
+    const float u = suave(float(dt) / float(Merienda::ACERCAR_MS));
+    p.brazo = 0.55f * u;
+    p.miradaY = 3.f;
+    if (dt >= Merienda::ACERCAR_MS) {
+      p.ojoAbierto = 0.f;
+      p.bocaCurva = 0.95f;
+      p.bocaAbierta = dt < Merienda::ACERCAR_MS + 1500 ? 0.55f : 0.f;
+    }
+  }
+}
+
+void actualizarAnimacion(uint32_t ahora) {
+  Pose destino = poseAnimo();
+  float t = 1.f;
+  if (enTransicion) {
+    t = suave(float(ahora - transicionDesde) / float(TRANSICION_MS));
+    if (ahora - transicionDesde >= TRANSICION_MS) {
+      enTransicion = false;
+      t = 1.f;
+    }
+  }
+
+  Pose p = enTransicion ? mezclar(poseDesde, destino, t) : destino;
+
+  if (enTransicion && estiloDesde != estiloHacia) {
+    if (t < 0.5f) {
+      p.ojoAbierto = lerpf(poseDesde.ojoAbierto, 0.f, t * 2.f);
+      p.ojoFeliz = poseDesde.ojoFeliz;
+      p.ojoLlanto = poseDesde.ojoLlanto;
+    } else {
+      p.ojoAbierto = lerpf(0.f, destino.ojoAbierto, (t - 0.5f) * 2.f);
+      p.ojoFeliz = destino.ojoFeliz;
+      p.ojoLlanto = destino.ojoLlanto;
+    }
+  }
+
+  aplicarVida(ahora, p);
+  if (reaccion != REACCION_NADA) {
+    if (ahora - reaccionDesde >= reaccionDuracion) {
+      terminarReaccion(ahora);
+    } else {
+      const float u = float(ahora - reaccionDesde) / float(reaccionDuracion);
+      const float onda = sinf(clampf(u, 0.f, 1.f) * float(M_PI));
+      if (reaccion == REACCION_ATENCION) {
+        p.miradaX += clampf(float(atencionX - BITO_CENTER_X) / 18.f, -6.f, 6.f);
+        p.miradaY += clampf(float(atencionY - bitoY(119.f, 0.f)) / 22.f, -4.f, 4.f);
+        p.hojaAgite += 3.5f * onda;
+        p.ojoAbierto = clampf(p.ojoAbierto + 0.08f * onda, 0.f, 1.f);
+      } else if (reaccion == REACCION_CARICIA) {
+        p.ojoAbierto = 0.f;
+        p.ojoFeliz = 0.f;
+        p.ojoLlanto = 0.f;
+        p.cejaPlana = 0.f;
+        p.cejaTriste = 0.f;
+        p.bocaCurva = 0.95f;
+        p.bocaAbierta = 0.f;
+        p.bocaAncho = 36.f;
+        p.lengua = 0.f;
+        p.llanto = 0.f;
+        p.bodyDX += 3.2f * sinf(u * 4.f * float(M_PI));
+        p.hojaVaiven += 2.8f * sinf(u * 4.f * float(M_PI) - 0.5f);
+      } else if (reaccion == REACCION_COSQUILLAS) {
+        p.ojoFeliz = 1.f;
+        p.ojoLlanto = 0.f;
+        p.ojoAbierto = 1.f;
+        p.cejaPlana = 0.f;
+        p.cejaTriste = 0.f;
+        p.bocaCurva = 1.f;
+        p.bocaAbierta = 1.f;
+        p.bocaAncho = 43.f;
+        p.lengua = 1.f;
+        p.brazo = 1.f;
+        p.llanto = 0.f;
+        p.hojaCaida *= 0.2f;
+      }
+    }
+  }
+
+  if (saltosRestantes > 0 || saltando) {
+    if (!saltando) {
+      saltando = true;
+      saltoDesde = ahora;
+    }
+    const uint32_t dt = ahora - saltoDesde;
+    if (dt < 90) {
+      const float u = float(dt) / 90.f;
+      p.squashY *= lerpf(1.f, 0.90f, u);
+      p.squashX *= lerpf(1.f, 1.06f, u);
+      p.bodyDY += 2.f * u;
+    } else if (dt < 250) {
+      const float u = float(dt - 90) / 160.f;
+      const float arco = sinf(u * float(M_PI));
+      p.bodyDY -= 9.f * arco;
+      p.sombra *= lerpf(1.f, 0.72f, arco);
+      p.squashY *= lerpf(0.94f, 1.04f, u);
+    } else if (dt < 360) {
+      const float u = float(dt - 250) / 110.f;
+      p.squashY *= lerpf(1.f, 0.92f, 1.f - fabsf(u - 0.35f));
+      p.bodyDY += 1.5f * (1.f - u);
+      p.hojaCaida += 0.18f * sinf(u * float(M_PI));
+    } else {
+      saltando = false;
+      if (saltosRestantes > 0) --saltosRestantes;
+    }
+  }
+
+  if (p.llanto > 0.4f) {
+    const float sollozo = sinf(float(ahora) * 0.018f);
+    p.bodyDY += sollozo * 1.4f;
+    p.bocaAbierta = clampf(p.bocaAbierta + 0.08f * sinf(float(ahora) * 0.03f), 0.4f, 1.f);
+  }
+
+  aplicarRutina(ahora, p);
+  aplicarMerienda(ahora, p);
+  if (paseo.enRegreso(ahora) && reaccion == REACCION_NADA) {
+    const float u = suave(float(ahora - paseo.regresoDesde) / 700.f) *
+                    (1.f - suave((float(ahora - paseo.regresoDesde) - 2800.f) / 1400.f));
+    p.ojoFeliz = u;
+    p.ojoAbierto = 1.f;
+    p.bocaCurva = lerpf(p.bocaCurva, 1.f, u);
+    p.brazo = lerpf(p.brazo, 0.85f, u);
+    p.hojaAgite += 3.f * u;
+  }
+  if (Bateria::baja() && !descanso.despertando && reaccion == REACCION_NADA && !saltando)
+    p.brazo = -0.7f;
+  p.canto = AudioBito::apertura();
+  p.bodyDY -= 2.f * p.canto;
+  p.hojaAgite += 2.f * p.canto;
+  poseVisible = p;
+  if (descanso.regresoMs(ahora)) gotas[0] = gotas[1] = {};
+  else actualizarGotas(ahora, p);
+}
+
+void capsula(Adafruit_GFX &g, float x0, float y0, float x1, float y1, float r,
+             uint16_t color) {
+  const int pasos = 8;
+  for (int i = 0; i <= pasos; ++i) {
+    const float t = float(i) / float(pasos);
+    g.fillCircle(iround(lerpf(x0, x1, t)), iround(lerpf(y0, y1, t)), iround(r), color);
+  }
+}
+
+void trazoCurva(Adafruit_GFX &g, float x0, float y0, float cx, float cy, float x1,
+                float y1, float r, uint16_t color) {
+  float px = x0, py = y0;
+  const int pasos = 14;
+  for (int i = 1; i <= pasos; ++i) {
+    const float t = float(i) / float(pasos);
+    const float u = 1.f - t;
+    const float x = u * u * x0 + 2.f * u * t * cx + t * t * x1;
+    const float y = u * u * y0 + 2.f * u * t * cy + t * t * y1;
+    capsula(g, px, py, x, y, r, color);
+    px = x;
+    py = y;
+  }
+}
+
+void hoja(Adafruit_GFX &g, float bx, float by, float tx, float ty, float ancho,
+          uint16_t relleno, uint16_t nervio) {
+  const float dx = tx - bx, dy = ty - by;
+  const float len = sqrtf(dx * dx + dy * dy) + 0.001f;
+  const float nx = -dy / len, ny = dx / len;
+  const float mx = (bx + tx) * 0.5f, my = (by + ty) * 0.5f;
+  g.fillTriangle(iround(tx), iround(ty), iround(mx + nx * ancho),
+                 iround(my + ny * ancho), iround(bx), iround(by), relleno);
+  g.fillTriangle(iround(tx), iround(ty), iround(mx - nx * ancho),
+                 iround(my - ny * ancho), iround(bx), iround(by), relleno);
+  g.fillCircle(iround(mx), iround(my), iround(ancho * 0.72f), relleno);
+  g.fillCircle(iround(tx), iround(ty), 2, relleno);
+  g.fillCircle(iround(bx), iround(by), 3, relleno);
+  capsula(g, bx, by, tx, ty, 1.1f, nervio);
+}
+
+void dibujarBrazo(Adafruit_GFX &g, float lado, const Pose &p, float cx) {
+  const float dy = p.bodyDY;
+  const float alza = p.brazo;
+  const float x0 = cx + lado * 60.f;
+  const float y0 = bitoY(158.f, dy) + (alza < 0.f ? 8.f : 0.f);
+  const float x1 = cx + lado * (72.f + 18.f * (alza > 0.f ? alza : 0.f) + 4.f * (alza < 0.f ? -alza : 0.f));
+  const float y1 = bitoY(158.f, dy) - 52.f * (alza > 0.f ? alza : 0.f) + (alza < 0.f ? 18.f : 0.f);
+  capsula(g, x0, y0, x1, y1, 8.6f, C_CONTORNO);
+  capsula(g, x0, y0, x1, y1, 6.5f, C_CUERPO);
+}
+
+void dibujarLagrima(Adafruit_GFX &g, float x, float y, float escala) {
+  const float rw = 0.5f * float(BITO_LAGRIMA_ANCHO) * escala;
+  const float rh = 0.5f * float(BITO_LAGRIMA_ALTO) * escala;
+  if (rw < 1.2f || rh < 1.6f) return;
+  const int ix = iround(x);
+  const int iy = iround(y);
+  g.fillEllipse(ix, iy, iround(rw + 1.4f), iround(rh + 1.4f), C_LAGRIMA_BORDE);
+  g.fillTriangle(ix, iround(y - rh - 3.2f * escala), iround(x - rw - 1.2f), iy,
+                 iround(x + rw + 1.2f), iy, C_LAGRIMA_BORDE);
+  g.fillEllipse(ix, iy, iround(rw), iround(rh), C_LAGRIMA);
+  g.fillTriangle(ix, iround(y - rh - 1.6f * escala), iround(x - rw), iy, iround(x + rw), iy,
+                 C_LAGRIMA);
+  g.fillCircle(iround(x - rw * 0.28f), iround(y - rh * 0.22f), iround(1.6f + escala), C_BLANCO);
+}
+
+void dibujarPie(Adafruit_GFX &g, int x, int y) {
+  g.fillEllipse(x, y, 20, 11, C_CONTORNO);
+  g.fillEllipse(x, y, 18, 9, C_CUERPO);
+}
+
+void dibujarOjoOval(Adafruit_GFX &g, float x, float y, float abierto, float mx,
+                    float my, bool humedo) {
+  const float alto = 16.f * clampf(abierto, 0.08f, 1.f);
+  const float ancho = 11.5f + .1f * (100 - crecimiento.escala) + Vida::rasgos().ojo;
+  if (abierto < 0.28f) {
+    capsula(g, x - 10.f, y + 1.f, x + 10.f, y + 1.f, 2.2f, C_CARA);
+    return;
+  }
+  g.fillEllipse(iround(x), iround(y), iround(ancho + 1.2f), iround(alto + 1.2f),
+                C_CONTORNO);
+  g.fillEllipse(iround(x), iround(y), iround(ancho), iround(alto), C_CARA);
+  const float hx = x - 3.4f + mx * 0.25f;
+  const float hy = y - alto * 0.38f + my * 0.2f;
+  g.fillCircle(iround(hx), iround(hy), 3, C_BLANCO);
+  g.fillCircle(iround(hx + 3.2f), iround(hy + 4.4f), 1, C_BLANCO);
+  if (humedo) {
+    g.fillCircle(iround(x + 4.f), iround(y + alto * 0.45f), 2, C_LAGRIMA);
+  }
+}
+
+void dibujarOjoFeliz(Adafruit_GFX &g, float x, float y) {
+  trazoCurva(g, x - 12.f, y + 4.f, x, y - 10.f, x + 12.f, y + 4.f, 2.3f, C_CARA);
+}
+
+void dibujarOjoLlanto(Adafruit_GFX &g, float x, float y, float lado) {
+  if (lado < 0.f) {
+    capsula(g, x - 8.f, y - 8.f, x + 7.f, y, 2.1f, C_CARA);
+    capsula(g, x + 7.f, y, x - 8.f, y + 8.f, 2.1f, C_CARA);
+  } else {
+    capsula(g, x + 8.f, y - 8.f, x - 7.f, y, 2.1f, C_CARA);
+    capsula(g, x - 7.f, y, x + 8.f, y + 8.f, 2.1f, C_CARA);
+  }
+}
+
+void dibujarCejas(Adafruit_GFX &g, float x, float y, float lado, const Pose &p) {
+  const float triste = p.cejaTriste;
+  const float plana = p.cejaPlana;
+  float y0 = y - 20.f;
+  float y1 = y - 20.f;
+  if (plana > 0.4f) {
+    y0 = y - 18.f;
+    y1 = y - 18.f;
+  }
+  if (triste > 0.2f) {
+    y0 = y - 18.f - 5.f * triste;
+    y1 = y - 20.f + 3.f * triste;
+    if (lado > 0.f) {
+      const float tmp = y0;
+      y0 = y1;
+      y1 = tmp;
+    }
+  }
+  capsula(g, x - 13.f, y0, x + 13.f, y1, 2.0f, C_CARA);
+}
+
+void dibujarBoca(Adafruit_GFX &g, float x, float y, const Pose &p) {
+  const float w = p.bocaAncho * 0.5f;
+  if (p.bocaAbierta > 0.35f) {
+    const float alto = 7.f + 8.f * p.bocaAbierta - 3.f * p.canto;
+    g.fillEllipse(iround(x), iround(y + 3.f), iround(w), iround(alto), C_CARA);
+    g.fillEllipse(iround(x), iround(y + 4.f), iround(w - 2.4f), iround(alto - 2.2f),
+                  C_BOCA);
+    if (p.lengua > 0.3f) {
+      g.fillEllipse(iround(x), iround(y + 6.f + alto * 0.15f), iround(w * 0.48f),
+                    iround(4.5f + 2.f * p.lengua), C_LENGUA);
+    }
+    return;
+  }
+
+  const float curva = p.bocaCurva * 9.f;
+  trazoCurva(g, x - w, y, x, y + curva, x + w, y, 2.1f, C_CARA);
+  if (p.canto > 0.05f) {
+    const int centroY = iround(y + curva * 0.5f);
+    const int alto = iround(2.f + 6.f * p.canto);
+    g.fillEllipse(iround(x), centroY, 9, alto, C_CARA);
+    g.fillEllipse(iround(x), centroY, 7, alto - 2, C_BOCA);
+  }
+}
+
+void programarCanto(uint32_t ahora) {
+  cantoDesde = ahora;
+  esperaCanto = azarEntre(BITO_CANTO_MIN_MS, BITO_CANTO_MAX_MS);
+}
+
+void actualizarMensajesYCanto(uint32_t ahora) {
+  const bool ocupado = reaccion != REACCION_NADA || toqueAbajoAntes || enTransicion ||
+                       saltando || saltosRestantes > 0 || gesto != GESTO_NADA ||
+                       !AudioBito::permiteAutomatico(ahora);
+  const Frase *anterior = mensajes.actual;
+  const Emocion visible = animo.visible(emocion);
+  const bool triste = visible == TRISTE || visible == MUY_TRISTE;
+  mensajes.actualizar(ahora, visible, ocupado, azarEntre,
+                      descanso.etapa == Descanso::SOMNOLENCIA, Bateria::baja(),
+                      Vida::estado().etapa, Vida::estado().edadEtapa(),
+                      Merienda::escena().pideFrase(Vida::estado().actividadMs, Vida::estado().etapa),
+                      Recuerdos::libro().tiene(Recuerdos::PASEO),
+                      Recuerdos::libro().tiene(Recuerdos::CANCION),
+                      Recuerdos::libro().tiene(Recuerdos::MERIENDA));
+  if (!anterior && mensajes.actual) {
+    ++cantidadCarteles;
+    AudioBito::cantar(triste ? CHIRP_SAD : CHIRP_MESSAGE);
+  }
+  if (sonidoPermitido && !ocupado && !mensajes.actual && AudioBito::disponible() &&
+      ahora - cantoDesde >= esperaCanto) {
+    static int hastaCancion = azarEntre(3, 5);
+    Canto tipo = triste ? CHIRP_SAD : (visible == MUY_CONTENTO ? CHIRP_HAPPY : CHIRP_IDLE);
+    if (animo.gesto() == Animo::PIENSA) tipo = CHIRP_CURIOUS;
+    if ((visible == CONTENTO || visible == MUY_CONTENTO) && --hastaCancion == 0) {
+      static Partituras::Turno turno;
+      static bool turnoListo = false;
+      if (!turnoListo) {
+        turno.iniciar(Vida::rasgos().favorito);
+        turnoListo = true;
+      }
+      const int tema = turno.siguienteTema();
+      tipo = Canto(TEMA_1 + tema);
+      Partituras::pedirVariante(turno.siguienteVariante(tema));
+      Partituras::pedirFragmento(false);
+      hastaCancion = azarEntre(3, 5);
+      if (BITO_FAST_TEST || BITO_DEBUG)
+        Serial.printf("Tema espontaneo %d variante %d\n", tema + 1, Partituras::variantePedida());
+    }
+    AudioBito::cantar(tipo);
+    ++cantidadCantosAutonomos;
+    programarCanto(ahora);
+  }
+  if ((BITO_FAST_TEST || BITO_DEBUG) && anterior != mensajes.actual) {
+    if (mensajes.actual) Serial.printf("Mensaje: %s\n", mensajes.actual->texto);
+    else Serial.printf("Fin del mensaje. Pausa: %u ms\n", unsigned(mensajes.espera));
+  }
+  if (!mensajes.actual) return;
+
+  const uint32_t edad = ahora - mensajes.desde;
+  const uint32_t restante = BITO_MENSAJE_MS - edad;
+  const float fase = suave(float(edad < restante ? edad : restante) / BITO_MENSAJE_ANIM_MS);
+  cartelY = iround(lerpf(-BITO_CARTEL_ALTO - BITO_CARTEL_COLA, BITO_CARTEL_Y, fase));
+}
+
+void dibujarCartel(Adafruit_GFX &g) {
+  const int ancho = cartelConCinta ? BITO_CARTEL_CINTA_ANCHO : BITO_CARTEL_ANCHO;
+  const int centro = cartelConCinta ? BITO_CARTEL_CINTA_X + BITO_CARTEL_CINTA_ANCHO / 2
+                                    : BITO_CENTER_X;
+  const int borde = cartelY + BITO_CARTEL_ALTO - 1;
+  g.fillRoundRect(centro - ancho / 2, cartelY, ancho,
+                  BITO_CARTEL_ALTO, BITO_CARTEL_RADIO, C_CARTEL[0]);
+  g.fillTriangle(centro - 7, borde, centro + 7, borde, centro, borde + BITO_CARTEL_COLA, C_CARTEL[0]);
+
+  const LineaMensaje &linea = mensajes.linea;
+  int x = linea.x;
+  for (int i = 0; i < linea.cantidad; ++i) {
+    const GlifoBito &letra = *linea.letras[i];
+    int pixel = 0;
+    for (int fila = 0; fila < letra.alto; ++fila) {
+      for (int col = 0; col < letra.ancho; ++col, ++pixel) {
+        const uint8_t bloque = PIXELES_BITO[letra.offset + pixel / 4];
+        const uint8_t tinta = (bloque >> (2 * (pixel % 4))) & 3;
+        if (tinta) g.drawPixel(x + letra.x + col, cartelY + linea.base + letra.y + fila, C_CARTEL[tinta]);
+      }
+    }
+    x += letra.avance;
+  }
+}
+
+void dibujarPlanta(Adafruit_GFX &g, uint32_t ahora) {
+  const Merienda::Escena &m = Merienda::escena();
+  if (!m.frutaVisible()) return;
+  const float maceta = m.avanceMaceta(ahora);
+  if (maceta < 0.05f) return;
+
+  const uint16_t barro = rgb565(0xC4, 0x7A, 0x4A);
+  const uint16_t barroOscuro = rgb565(0x8A, 0x4E, 0x2C);
+  const uint16_t tierra = rgb565(0x5A, 0x3A, 0x28);
+  const int mx = Merienda::MACETA_X;
+  const int my = Merienda::MACETA_Y;
+  const int alto = int(22.f * maceta + 0.5f);
+  const int ancho = int(20.f * maceta + 0.5f);
+  g.fillRoundRect(mx - ancho, my - alto, ancho * 2, alto + 2, 4, barroOscuro);
+  g.fillRoundRect(mx - ancho + 2, my - alto + 2, ancho * 2 - 4, alto - 1, 3, barro);
+  g.fillRect(mx - ancho - 3, my - alto - 3, ancho * 2 + 6, 5, barroOscuro);
+  g.fillRect(mx - ancho + 1, my - alto, ancho * 2 - 2, 4, tierra);
+
+  const int baseY = my - alto;
+  for (int i = 0; i < Merienda::TALLOS; ++i) {
+    const float avance = m.avanceTallo(ahora, i);
+    if (avance < 0.04f) continue;
+    const float largo = float(m.largo[i]) * avance;
+    const float tipX = float(mx + (i == 0 ? 0 : m.inclina[i] * 2));
+    const float tipY = float(baseY) - largo;
+    const float baseX = float(mx + (i - 1) * 2);
+    capsula(g, baseX, float(baseY), tipX, tipY, 2.1f, C_HOJA2);
+    if (avance > 0.7f && i > 0) {
+      hoja(g, tipX, tipY + 6.f, tipX + float(m.inclina[i]), tipY + 1.f, 2.4f, C_HOJA, C_HOJA2);
+    }
+  }
+
+  int x, y, radio;
+  m.fruta(ahora, x, y, radio);
+  if (radio < 2) return;
+  const uint16_t rojo = rgb565(0xE2, 0x3B, 0x4A);
+  const uint16_t rojoOscuro = rgb565(0x9A, 0x22, 0x30);
+  g.fillCircle(x, y + 1, radio + 1, rojoOscuro);
+  g.fillCircle(x, y, radio, rojo);
+  g.fillCircle(x - radio / 3, y - radio / 3, radio > 6 ? 2 : 1, rgb565(0xFF, 0x8A, 0x92));
+  hoja(g, float(x), float(y - radio + 1), float(x - 5), float(y - radio - 5), 2.8f, C_HOJA, C_HOJA2);
+  hoja(g, float(x), float(y - radio + 1), float(x + 4), float(y - radio - 4), 2.4f, C_HOJA, C_HOJA2);
+}
+
+void dibujarBito(Adafruit_GFX &g, const Pose &p) {
+  g.fillScreen(C_FONDO);
+
+  const float cx = float(BITO_CENTER_X) + p.bodyDX;
+  const float dy = p.bodyDY;
+  const float sx = p.squashX;
+  const float sy = p.squashY;
+
+  g.fillEllipse(BITO_CENTER_X, BITO_SOMBRA_Y, iround(68.f * p.sombra), iround(8.f * p.sombra),
+                C_SOMBRA);
+
+  dibujarPie(g, iround(bitoX(86.f, 0.f)), iround(bitoY(202.f, 0.f)));
+  dibujarPie(g, iround(bitoX(154.f, 0.f)), iround(bitoY(202.f, 0.f)));
+
+  dibujarBrazo(g, -1.f, p, cx);
+  dibujarBrazo(g, 1.f, p, cx);
+
+  const float talloX = cx;
+  const float talloY = bitoY(68.f, dy);
+  const float caida = p.hojaCaida;
+  const float brote = nacimiento.presentando ?
+      suave((float(Vida::estado().edadEtapa()) - 420.f) / 1350.f) : 1.f;
+  const float vaiven = p.hojaVaiven;
+  const float izqX = bitoX(lerpf(93.f + Vida::rasgos().hoja, 78.f, caida), p.bodyDX) + vaiven + p.hojaAgite + juegoHoja;
+  float izqY = bitoY(lerpf(25.f, 56.f, caida), dy) + caida * 2.f;
+  const float derX = bitoX(lerpf(155.f, 174.f, caida), p.bodyDX) + vaiven - p.hojaAgite * 0.75f;
+  float derY = bitoY(lerpf(40.f - Vida::rasgos().hoja, 66.f, caida), dy) + caida * 2.f;
+  if (mensajes.actual) {
+    // Flexionar solo las puntas al saltar debajo del globo.
+    const float limite = cartelY + BITO_CARTEL_ALTO + BITO_CARTEL_COLA + 3;
+    izqY = fmaxf(izqY, limite);
+    derY = fmaxf(derY, limite);
+  }
+  capsula(g, talloX, talloY + 6.f, talloX, talloY - 4.f, 2.2f, C_HOJA2);
+  if (brote > .02f) {
+    hoja(g, talloX, talloY, lerpf(talloX, izqX, brote), lerpf(talloY, izqY, brote), 9.5f * brote, C_HOJA, C_HOJA2);
+    hoja(g, talloX, talloY, lerpf(talloX, derX, brote), lerpf(talloY, derY, brote), 8.2f * brote, C_HOJA, C_HOJA2);
+  }
+
+  const float cabezaY = bitoY(118.f, dy);
+  const float panzaCuerpoY = bitoY(160.f, dy);
+  g.fillEllipse(iround(cx), iround(cabezaY), iround(74.f * sx), iround(62.f * sy),
+                C_CONTORNO);
+  g.fillEllipse(iround(cx), iround(panzaCuerpoY), iround(76.f * sx),
+                iround(52.f * sy), C_CONTORNO);
+  g.fillEllipse(iround(cx), iround(cabezaY), iround(71.f * sx), iround(59.f * sy),
+                C_CUERPO);
+  g.fillEllipse(iround(cx), iround(panzaCuerpoY), iround(73.f * sx),
+                iround(49.f * sy), C_CUERPO);
+
+  g.fillEllipse(iround(cx), iround(bitoY(178.f, dy)), 40, 21, C_PANZA);
+
+  g.fillEllipse(iround(bitoX(73.f, p.bodyDX + p.miradaX * 0.3f)),
+                iround(bitoY(140.f, dy + p.miradaY * 0.3f)), 11, 6, C_MEJILLA);
+  g.fillEllipse(iround(bitoX(167.f, p.bodyDX + p.miradaX * 0.3f)),
+                iround(bitoY(140.f, dy + p.miradaY * 0.3f)), 11, 6, C_MEJILLA);
+
+  const float ojoY = bitoY(119.f, dy + p.miradaY);
+  const float ojoIX = bitoX(87.f, p.bodyDX + p.miradaX);
+  const float ojoDX = bitoX(153.f, p.bodyDX + p.miradaX);
+  const EstiloOjo estilo = estiloDe(p);
+
+  if (p.cejaPlana > 0.25f || p.cejaTriste > 0.2f) {
+    dibujarCejas(g, ojoIX, ojoY, -1.f, p);
+    dibujarCejas(g, ojoDX, ojoY, 1.f, p);
+  }
+
+  if (estilo == OJO_FELIZ && p.ojoAbierto > 0.35f) {
+    dibujarOjoFeliz(g, ojoIX, ojoY);
+    dibujarOjoFeliz(g, ojoDX, ojoY);
+  } else if (estilo == OJO_LLANTO && p.ojoAbierto > 0.35f) {
+    dibujarOjoLlanto(g, ojoIX, ojoY, -1.f);
+    dibujarOjoLlanto(g, ojoDX, ojoY, 1.f);
+  } else {
+    dibujarOjoOval(g, ojoIX, ojoY, p.ojoAbierto, p.miradaX, p.miradaY,
+                   p.brilloHumedo > 0.4f);
+    // Al despertarse por movimiento, entreabrir primero un solo ojo.
+    float aperturaDerecha = p.ojoAbierto;
+    if (descanso.vigilia && descanso.despertando && reaccion == REACCION_NADA)
+      aperturaDerecha *= suave((float(ultimoCuadro - descanso.desde) - 2100.f) / 850.f);
+    dibujarOjoOval(g, ojoDX, ojoY, aperturaDerecha, p.miradaX, p.miradaY,
+                   p.brilloHumedo > 0.4f);
+  }
+
+  dibujarBoca(g, cx + p.miradaX * 0.35f, bitoY(151.f, dy + p.miradaY * 0.25f), p);
+
+  for (int i = 0; i < 2; ++i) {
+    if (!gotas[i].activa) continue;
+    dibujarLagrima(g, gotas[i].x, gotas[i].y, gotas[i].escala);
+  }
+  dibujarPlanta(g, ultimoCuadro);
+}
+
+bool reservarLienzo() {
+  lienzo = new Lienzo(PANTALLA, PANTALLA);
+  if (lienzo && lienzo->getBuffer()) {
+    lienzoCompleto = true;
+    lienzoListo = true;
+    Serial.println("Lienzo 240x240");
+    return true;
+  }
+  delete lienzo;
+  lienzo = new Lienzo(PANTALLA, FRANJA_ALTO);
+  if (lienzo && lienzo->getBuffer()) {
+    lienzoCompleto = false;
+    lienzoListo = true;
+    Serial.println("Lienzo por franjas 240x40");
+    return true;
+  }
+  delete lienzo;
+  lienzo = nullptr;
+  lienzoListo = false;
+  Serial.println("Sin memoria para el lienzo");
+  return false;
+}
+
+void dibujarDebug(Adafruit_GFX &g) {
+  if (!BITO_DEBUG || BITO_DEBUG_EXPRESSIONS) return;
+  const PuntoToque &p = contacto.posicion;
+  const bool hayHistorial = historialToques[0][0] != '\0';
+  if (toqueAbajoAntes || (hayHistorial && ultimoCuadro - ultimaSuelta < 1000)) {
+    const uint16_t amarillo = rgb565(255, 222, 0);
+    g.fillCircle(p.x, p.y, 6, C_CARA);
+    g.drawFastHLine(p.x - 5, p.y, 11, amarillo);
+    g.drawFastVLine(p.x, p.y - 5, 11, amarillo);
+  }
+  g.setTextSize(2);
+  g.setTextColor(C_BLANCO);
+  g.setCursor(4, 3);
+  if (!toqueAbajoAntes && !hayHistorial) {
+    g.print("TOQUE");
+    return;
+  }
+  const char *zona = p.enCabeza() ? "CABEZA" : (p.enPanza() ? "PANZA" : "OTRA");
+  g.print(toqueAbajoAntes && contacto.resultado == REACCION_NADA ? zona : nombreToque());
+  g.setTextSize(1);
+  g.setCursor(138, 7);
+  g.print(p.x);
+  g.print(',');
+  g.print(p.y);
+  g.print(" F");
+  g.print(felicidad);
+}
+
+// Copia opcional del último cuadro enviado. Si no cabe, usar el envío completo.
+uint16_t *cuadroAnterior = nullptr;
+
+void digitoHora(Adafruit_GFX &g, int x, int cifra, uint16_t color) {
+  // Segmentos a..g, celda fija de 38 × 60.
+  static const uint8_t patrones[] = {0x3f,0x06,0x5b,0x4f,0x66,0x6d,0x7d,0x07,0x7f,0x6f};
+  static const uint8_t segmentos[][4] = {
+    {3,0,32,8}, {30,4,8,25}, {30,31,8,25}, {3,52,32,8},
+    {0,31,8,25}, {0,4,8,25}, {3,26,32,8}
+  };
+  for (int i = 0; i < 7; ++i) {
+    if (!(patrones[cifra] & (1 << i))) continue;
+    const auto &s = segmentos[i];
+    g.fillRoundRect(x + s[0], 90 + s[1], s[2], s[3], 4, color);
+  }
+}
+
+void dibujarHora(Adafruit_GFX &g) {
+  g.fillScreen(C_FONDO);
+  for (int i = 0; i < 2; ++i) {
+    const int x = 22 + 113 * i;
+    const int valor = i ? editor.minuto : editor.hora;
+    const bool activo = editor.campo == (i ? EditorHora::MINUTOS : EditorHora::HORAS);
+    const uint16_t color = activo ? C_CUERPO : C_PANZA;
+    digitoHora(g, x, valor / 10, color);
+    digitoHora(g, x + 45, valor % 10, color);
+    if (activo) g.fillRoundRect(x + 20, 161, 43, 5, 2, color);
+  }
+  g.fillCircle(120, 108, 5, C_PANZA);
+  g.fillCircle(120, 132, 5, C_PANZA);
+}
+
+void actualizarCinta(uint32_t ahora) {
+  const bool quiere = Carga::visible();
+  const bool cartelAncho = mensajes.actual && Vida::estado().etapa != Vida::HUEVO &&
+                           !mensajes.cabe(mensajes.actual->texto, true);
+  if (mensajes.actual && Vida::estado().etapa != Vida::HUEVO) {
+    cartelConCinta = quiere && !cartelAncho;
+    mensajes.acomodar(cartelConCinta);
+  } else cartelConCinta = false;
+  Cinta::actualizar(cinta, ahora, Carga::mostrado(), quiere && !cartelAncho);
+  mostrarCinta = cinta.dibujar;
+}
+
+void atenderCargaCompleta(uint32_t ahora) {
+  if (!Carga::consumirCelebracion()) return;
+  if (descanso.dormido() || !sonidoPermitido || segundosLocales < 0) return;
+  if (Vida::estado().etapa == Vida::HUEVO) {
+    ultimoMimo = Vida::estado().edadMs;
+    return;
+  }
+  if (nacimiento.presentando) return;
+  pedirEmocion(MUY_CONTENTO, ahora);
+  celebraCargaHasta = ahora + BITO_CARGA_CELEBRA_MS;
+  AudioBito::cantar(CHIRP_HAPPY, true);
+  mensajes.pedirExacta(FRASE_ENERGIA, ahora, Carga::visible());
+}
+
+void presentarCuadro() {
+  if (!lienzoListo) return;
+  const int alto = lienzoCompleto ? PANTALLA : FRANJA_ALTO;
+  for (int y = 0; y < PANTALLA; y += alto) {
+    lienzo->origenY = y;
+    if (editor.abierto()) dibujarHora(*lienzo);
+    else if (Vida::estado().etapa == Vida::HUEVO) {
+      lienzo->fillScreen(C_FONDO);
+      const uint32_t edad = Vida::estado().edadMs;
+      Cascaron::dibujar(*lienzo, edad, ultimoMimo ? edad - ultimoMimo : 1100, descanso.dormido(),
+                        C_CUERPO, C_PANZA, C_CONTORNO, C_SOMBRA,
+                        Vida::plazoNacer(Vida::estado().cuidados));
+    } else {
+      lienzo->escala = crecimiento.escala;
+      dibujarBito(*lienzo, poseVisible);
+      lienzo->escala = 100;
+      if (nacimiento.presentando)
+        Cascaron::dibujar(*lienzo, Vida::estado().edadMs, 1100, false,
+                          C_CUERPO, C_PANZA, C_CONTORNO, C_SOMBRA);
+      if (y == 0 && mensajes.actual) dibujarCartel(*lienzo);
+      else dibujarDebug(*lienzo);
+    }
+    if (mostrarCinta) Cinta::dibujar(*lienzo, cinta, ultimoCuadro, C_FONDO);
+    uint16_t *pixels = lienzo->getBuffer();
+    if (!cuadroAnterior || refrescoCompleto) {
+      lcd.drawRGBBitmap(0, y, pixels, PANTALLA, alto);
+      if (cuadroAnterior) memcpy(cuadroAnterior, pixels, PANTALLA * alto * sizeof(uint16_t));
+      continue;
+    }
+    lcd.startWrite();
+    for (int fila = 0; fila < alto; ++fila) {
+      uint16_t *actual = pixels + fila * PANTALLA;
+      uint16_t *previo = cuadroAnterior + fila * PANTALLA;
+      if (!memcmp(actual, previo, PANTALLA * sizeof(uint16_t))) continue;
+      int inicio = 0, fin = PANTALLA - 1;
+      while (actual[inicio] == previo[inicio]) ++inicio;
+      while (actual[fin] == previo[fin]) --fin;
+      const int ancho = fin - inicio + 1;
+      memcpy(previo + inicio, actual + inicio, ancho * sizeof(uint16_t));
+      lcd.setAddrWindow(inicio, fila, ancho, 1);
+      lcd.writePixels(actual + inicio, ancho);
+    }
+    lcd.endWrite();
+  }
+  refrescoCompleto = false;
+}
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(BOTON_MAS, INPUT_PULLUP);
+  pinMode(BOTON_MENOS, INPUT_PULLUP);
+  pinMode(LUZ, OUTPUT);
+  digitalWrite(LUZ, LOW);
+  pinMode(CS_SD, OUTPUT);
+  digitalWrite(CS_SD, HIGH);
+  pinMode(BITO_PA_CTRL, OUTPUT);
+  digitalWrite(BITO_PA_CTRL, LOW);
+  Arranque::iniciar();
+  Bateria::iniciar();
+  Carga::iniciar();
+  const bool recuperando = Bateria::bloqueada();
+  Vida::iniciar(Arranque::causa == ESP_RST_POWERON, Arranque::retenida);
+  Partituras::iniciar(Vida::estado().id, Vida::puedeGuardar());
+  Merienda::iniciar(Vida::estado().id, Vida::puedeGuardar(), Vida::estado().actividadMs,
+                   Vida::estado().etapa);
+  Merienda::mutableEscena().azar = azarEntre;
+  Recuerdos::iniciar(Vida::estado().id, Vida::puedeGuardar());
+  felicidad = Vida::felicidadInicial();
+  if (recuperando) {
+    Bateria::esperarRecarga();
+    Vida::actualizar(false, felicidad);
+  }
+  emocion = emocionDesdeFelicidad(felicidad);
+  const auto &paleta = Vida::paletas[Vida::rasgos().color];
+  C_CUERPO = colorPiel(paleta.piel);
+  C_CONTORNO = colorPiel(paleta.borde);
+  C_PANZA = colorPiel(paleta.panza);
+  C_MEJILLA = colorPiel(paleta.mejilla);
+
+  SPI.begin(CLK_LCD, 16, MOSI_LCD, CS_LCD);
+  lcd.init(240, 240);
+  lcd.setRotation(2);
+  lcd.fillScreen(C_FONDO);
+
+  if (!reservarLienzo()) return;
+
+  if (esp_reset_reason() != ESP_RST_DEEPSLEEP) reloj.marca = 0;
+  segundosLocales = reloj.segundoDelDia(sistemaMs());
+  if (segundosLocales < 0) editor.abrir(-1, millis(), false);
+  descanso.actualizar(segundosLocales, millis(), false);
+  if (recuperando && descanso.dormido()) descanso.oscuro = true;
+  actualizarCrecimiento(millis());
+  poseVisible = descanso.dormido() ? poseDormida(0) : poseDe(emocion);
+  poseDesde = poseVisible;
+  presentarCuadro();
+  editor.redibujar = false;
+  digitalWrite(LUZ, descanso.conLuz(millis()) ? HIGH : LOW);
+
+  touchListo = iniciarTouch();
+  Suspension::iniciar();
+  AudioBito::iniciar();
+  if (lienzoCompleto) {
+    const size_t bytes = PANTALLA * PANTALLA * sizeof(uint16_t);
+    cuadroAnterior = static_cast<uint16_t *>(malloc(bytes));
+    if (cuadroAnterior) memcpy(cuadroAnterior, lienzo->getBuffer(), bytes);
+  }
+  if (AudioBito::disponible())
+    Serial.println("Serie: a-g cantos, h i j temas, k-q variantes 2 a 8 del tema 1");
+  modoDemo = !touchListo;
+  if (modoDemo) {
+    Serial.println("Sin tactil: no se puede confirmar la hora. Revisar CST816 y reiniciar.");
+    proximoDemo = millis() + DEMO_MS;
+  } else if (BITO_DEBUG_EXPRESSIONS) {
+    Serial.println("Diagnostico: un toque recorre las expresiones");
+  } else {
+    Serial.println("Caricia en la cabeza, deslizar la panza, toque simple");
+    Serial.println("Serie: 1 muy triste, 2 triste, 3 serio, 4 contento, 5 muy contento");
+    Serial.println("Serie: ~R~ reinicia, ~N~ huevo nuevo");
+  }
+
+  const uint32_t ahora = millis();
+  ultimoCuadro = ahora;
+  ultimaInteraccion = ahora;
+  ultimoPasoRegreso = ahora;
+  emocion = emocionDesdeFelicidad(felicidad);
+  if (!descanso.dormido()) poseVisible = poseDe(emocion);
+  respiroDesde = ahora;
+  cicloRespiroMs = azarEntre(BITO_RESPIRO_MIN_MS, BITO_RESPIRO_MAX_MS);
+  proximoParpadeo = ahora + azarEntre(BITO_PARPADEO_ESPERA_MIN_MS, BITO_PARPADEO_ESPERA_MAX_MS);
+  proximaCuriosidad = ahora + esperaCuriosidad();
+  proximoGesto = ahora + esperaGesto();
+  mensajes.programar(ahora, azarEntre);
+  programarCanto(ahora);
+  if (BITO_FAST_TEST || BITO_DEBUG)
+    Serial.printf("Primer mensaje en %u ms, duracion %u ms\n",
+                  unsigned(mensajes.espera), unsigned(BITO_MENSAJE_MS));
+  Serial.printf("Heap %u bloque %u\n", unsigned(ESP.getFreeHeap()),
+                unsigned(ESP.getMaxAllocHeap()));
+}
+
+void reprogramarEscena(uint32_t ahora) {
+  mensajes.programar(ahora, azarEntre);
+  programarCanto(ahora);
+  proximaCuriosidad = ahora + esperaCuriosidad();
+  proximoGesto = ahora + esperaGesto();
+  proximoParpadeo = ahora + azarEntre(BITO_PARPADEO_ESPERA_MIN_MS, BITO_PARPADEO_ESPERA_MAX_MS);
+  ultimoCuadro = ahora - CUADRO_MS;
+}
+
+void cambiarRutina(uint32_t ahora, bool ajuste, bool dormia) {
+  if (descanso.dormido()) {
+    Suspension::terminarPrueba();
+    ensayoPensativo = false;
+    juegoHoja = 0.f;
+    animo.programar(ahora, azarEntre);
+    // Solo el cruce natural de las 22 tiene transición. Al confirmar una
+    // hora nocturna el primer cuadro ya debe ser el de reposo.
+    poseDesde = ajuste ? poseDormida(0) : poseVisible;
+    poseDesde.canto = poseDesde.llanto = poseDesde.brilloHumedo = 0.f;
+    poseDesde.ojoLlanto = poseDesde.cejaTriste = 0.f;
+    poseDesde.bocaAbierta = poseDesde.lengua = 0.f;
+    mensajes.actual = nullptr;
+    gesto = GESTO_NADA;
+    reaccion = REACCION_NADA;
+    Merienda::mutableEscena().ocultar(ahora);
+    curiosidad = CUR_NADA;
+    miradaActualX = miradaPedidoX = miradaActualY = miradaPedidoY = 0.f;
+    tiltActual = tiltPedido = hojaVaiven = 0.f;
+    saltando = enTransicion = parpadeando = generarGotas = false;
+    saltosRestantes = 0;
+    gotas[0] = gotas[1] = {};
+    consumirContacto = toqueAbajoAntes;
+    ultimoCuadro = ahora - CUADRO_MS;
+    return;
+  }
+  if (dormia) {
+    refrescoCompleto = true;
+    ultimaInteraccion = ultimoPasoRegreso = respiroDesde = ahora;
+    emocion = emocionDesdeFelicidad(felicidad);
+  }
+  if (ajuste || dormia || !sonidoPermitido) reprogramarEscena(ahora);
+  else {
+    proximaCuriosidad = ahora + esperaCuriosidad();
+    proximoGesto = ahora + esperaGesto();
+  }
+  if (descanso.etapa == Descanso::SOMNOLENCIA) proximoGesto = ahora + 12000;
+}
+
+void reposoCritico() {
+  ensayoPensativo = false;
+  animo.programar(millis(), azarEntre);
+  digitalWrite(LUZ, LOW);
+  AudioBito::habilitar(false);
+  sonidoPermitido = false;
+  Suspension::terminarPrueba();
+  validarDespertar = false;
+  while (!AudioBito::pausar()) {
+    AudioBito::actualizar(millis());
+    delay(5);
+  }
+  Bateria::esperarRecarga();
+  AudioBito::reanudar();
+  const uint32_t ahora = millis();
+  segundosLocales = reloj.segundoDelDia(sistemaMs());
+  editor = EditorHora{};
+  toqueAbajoAntes = false;
+  toqueSoltarCuenta = 0;
+  if (segundosLocales < 0) editor.abrir(-1, ahora, false);
+  descanso.actualizar(segundosLocales, ahora, true);
+  descanso.oscuro = descanso.dormido();
+  gesto = GESTO_NADA;
+  reaccion = REACCION_NADA;
+  saltando = enTransicion = false;
+  saltosRestantes = 0;
+  gotas[0] = gotas[1] = {};
+  refrescoCompleto = true;
+  cambiarRutina(ahora, true, true);
+}
+
+void actualizarNacimiento(uint32_t ahora, bool nacio, bool editando) {
+  const auto &f = Vida::estado();
+  if (f.etapa >= Vida::JUVENTUD) return;
+  const bool visible = !editando && !editor.abierto() && !descanso.dormido();
+  const auto sonido = nacimiento.actualizar(f.edadMs, nacio, visible,
+                                            sonidoPermitido && !Bateria::baja(),
+                                            Vida::plazoNacer(f.cuidados));
+  if (nacio) {
+    consumirContacto = toqueAbajoAntes;
+    Merienda::desdeCero(Vida::estado().actividadMs);
+    Recuerdos::iniciar(Vida::estado().id, Vida::puedeGuardar());
+    reprogramarEscena(ahora);
+    refrescoCompleto = true;
+    Serial.printf("Nacimiento: inicio_ms=%u demora_ms=%llu animacion=%d\n",
+                  unsigned(Vida::NACER_MS), (unsigned long long)f.edadEtapa(), nacimiento.presentando);
+  }
+  if (sonido == Vida::Secuencia::TOC) AudioBito::cantar(GOLPECITO);
+  if (sonido == Vida::Secuencia::LLAMADA) AudioBito::cantar(DESDE_HUEVO, true);
+  if (sonido == Vida::Secuencia::MOTIVO) AudioBito::cantar(PRIMER_MOTIVO, true);
+}
+
+void actualizarCrecimiento(uint32_t ahora) {
+  const auto &f = Vida::estado();
+  const bool visible = !editor.abierto() && segundosLocales >= 0 &&
+                       descanso.etapa != Descanso::NOCHE && !descanso.despertando;
+  const int previo = crecimiento.oro;
+  if (crecimiento.actualizar(ahora, f.etapa, f.transformacionPendiente(), visible))
+    Vida::presentada();
+  const int oro = crecimiento.oro;
+  if (oro != previo) {
+    C_HOJA = rgb565(181 + 74 * oro / 100, 233 - 26 * oro / 100, 102 - 13 * oro / 100);
+    C_HOJA2 = rgb565(149 + 65 * oro / 100, 215 - 70 * oro / 100, 78 - 46 * oro / 100);
+  }
+}
+
+void loop() {
+  if (!lienzoListo) return;
+  if (!Bateria::bloqueada())
+    Bateria::actualizar(digitalRead(LUZ), digitalRead(BITO_PA_CTRL));
+  Carga::actualizar(millis(), digitalRead(BITO_PA_CTRL), digitalRead(LUZ));
+  if (Bateria::bloqueada()) {
+    nacimiento = {};
+    Vida::actualizar(false, felicidad);
+    reposoCritico();
+    Vida::actualizar(false, felicidad);
+    return;
+  }
+  const bool editando = editor.abierto();
+  const bool nacio = Vida::actualizar(!editando && !descanso.dormido(), felicidad);
+  if (nacio) consumirContacto = toqueAbajoAntes;
+  const uint32_t ahora = millis();
+  segundosLocales = reloj.segundoDelDia(sistemaMs());
+  if (segundosLocales < 0) reloj.marca = 0;
+  editor.actualizar(ahora, digitalRead(BOTON_MAS) == LOW, digitalRead(BOTON_MENOS) == LOW,
+                    toqueAbajoAntes, segundosLocales);
+  // Dar prioridad al último contacto antes de decidir si vence la vigilia.
+  const bool toqueAtendido = editor.abierto() || descanso.vigilia;
+  if (toqueAtendido && !nacio) actualizarToque(ahora);
+  const bool permitir = editor.permiteAudio(segundosLocales);
+  AudioBito::habilitar(permitir);
+  const bool dormia = descanso.dormido();
+  if (!editor.abierto() && descanso.actualizar(segundosLocales, ahora, editando))
+    cambiarRutina(ahora, editando, dormia);
+  // Volver a consultar la hora antes de mostrar nada: puede haber amanecido
+  // durante la suspensión o la comprobación del movimiento.
+  if (validarDespertar) {
+    validarDespertar = false;
+    if (!editor.abierto() && descanso.agitar(ahora)) cambiarRutina(ahora, false, true);
+  }
+  sonidoPermitido = permitir;
+  AudioBito::actualizar(ahora);
+  actualizarNacimiento(ahora, nacio, editando);
+  {
+    if (editor.abierto() || descanso.dormido() || Vida::estado().etapa == Vida::HUEVO ||
+        nacimiento.presentando)
+      Merienda::mutableEscena().ocultar(ahora);
+    else {
+      const bool libre = reaccion == REACCION_NADA && !saltando && !enTransicion &&
+                         !animo.activo() && gesto == GESTO_NADA && !paseo.paseando;
+      const Merienda::Fase previa = Merienda::escena().fase;
+      Merienda::mutableEscena().actualizar(ahora, Vida::estado().actividadMs, Vida::estado().etapa, libre);
+      if (previa != Merienda::CRECE && Merienda::escena().fase == Merienda::CRECE &&
+          sonidoPermitido && !Bateria::baja())
+        AudioBito::cantar(AVISO_MACETA);
+      if (previa != Merienda::ESPERA && Merienda::escena().fase == Merienda::ESPERA && toqueAbajoAntes)
+        frutaBloqueada = true;
+      if (Merienda::escena().comidaNueva) {
+        Merienda::guardarSiCome();
+        ajustarFelicidad(8);
+        Vida::cuidado();
+        AudioBito::cantar(CHIRP_HAPPY, true);
+        Recuerdos::anotar(Recuerdos::MERIENDA);
+      }
+    }
+  }
+  if (!descanso.dormido() && Vida::estado().etapa != Vida::HUEVO) {
+    Suspension::prepararVigilia();
+    int mg[3];
+    if (Suspension::leerMg(mg)) paseo.medir(ahora, mg[0], mg[1], mg[2]);
+    if (paseo.regresoNuevo) {
+      Recuerdos::anotar(Recuerdos::PASEO);
+      ajustarFelicidad(6);
+      Vida::cuidado();
+      if (sonidoPermitido) AudioBito::cantar(CHIRP_HAPPY, true);
+    }
+  }
+  if (AudioBito::consumirCancionCompleta()) Recuerdos::anotar(Recuerdos::CANCION);
+  actualizarCrecimiento(ahora);
+  atenderSerial(ahora);
+  Suspension::atenderPrueba();
+  atenderCargaCompleta(ahora);
+  actualizarCinta(ahora);
+  if (editor.abierto()) {
+    animo.ultima = ahora;
+    if (editor.redibujar) {
+      presentarCuadro();
+      editor.redibujar = false;
+    }
+    digitalWrite(LUZ, editor.luz ? HIGH : LOW);
+    delay(1);
+    return;
+  }
+  if (!editando && !toqueAtendido) actualizarToque(ahora);
+  if (descanso.dormido()) {
+    if (!descanso.conLuz(ahora)) {
+      digitalWrite(LUZ, LOW);
+      const int64_t sistema = sistemaMs();
+      const int segundos = reloj.segundoDelDia(sistema);
+      if (segundos < 0) return;
+      const uint64_t espera = Descanso::esperaUs(segundos, int((sistema - reloj.referenciaMs) % 1000));
+      if (espera < 100000) {
+        delay(1);
+        return;
+      }
+      refrescoCompleto = true;
+      validarDespertar = Suspension::dormir(espera, BOTON_MAS, BOTON_MENOS);
+    } else if (ahora - ultimoCuadro >= CUADRO_MS) {
+      ultimoCuadro = ahora;
+      const uint32_t dt = ahora - descanso.desde;
+      poseVisible = poseDormida(dt);
+      if (dt < 1400) poseVisible = mezclar(poseDesde, poseVisible, suave(dt / 1400.f));
+      presentarCuadro();
+      digitalWrite(LUZ, HIGH);
+      ++cuadros;
+    }
+    return;
+  }
+  if (Vida::estado().etapa == Vida::HUEVO || nacimiento.presentando) {
+    if (ahora - ultimoCuadro >= CUADRO_MS) {
+      ultimoCuadro = ahora;
+      if (nacimiento.presentando) {
+        const float t = float(Vida::estado().edadEtapa());
+        poseVisible = poseDe(CONTENTO);
+        poseVisible.ojoAbierto = suave(t / 510.f) * suave(fabsf(t - 950.f) / 115.f);
+        poseVisible.bodyDY = -5.f * sinf(suave(t / 900.f) * 3.14159f);
+        poseVisible.canto = AudioBito::apertura();
+      }
+      presentarCuadro();
+      digitalWrite(LUZ, HIGH);
+      ++cuadros;
+    }
+    return;
+  }
+  actualizarFelicidad(ahora);
+  if (reaccion == REACCION_NADA && !(celebraCargaHasta && ahora < celebraCargaHasta))
+    sincronizarEmocion(ahora);
+  if (celebraCargaHasta && ahora >= celebraCargaHasta) celebraCargaHasta = 0;
+  actualizarAnimo(ahora);
+  const uint32_t intervalo = ahora - ultimoCuadro;
+  if (intervalo >= CUADRO_MS) {
+    if (intervalo > intervaloMaximo) intervaloMaximo = intervalo;
+    actualizarAnimacion(ahora);
+    ultimoCuadro = ahora;
+    if (!descanso.vigilia) actualizarMensajesYCanto(ahora);
+    presentarCuadro();
+    digitalWrite(LUZ, HIGH);
+    ++cuadros;
+  }
+}

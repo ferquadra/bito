@@ -1,0 +1,106 @@
+// c++ -std=c++11 tests/mensajes.cpp -o build/test_mensajes && build/test_mensajes
+#include <cassert>
+#include "../bito_mensajes.h"
+
+static int intervalos = 0;
+
+static uint32_t azar(uint32_t minimo, uint32_t maximo) {
+  static uint32_t semilla = 19;
+  if (minimo == BITO_MENSAJE_MIN_MS) ++intervalos;
+  semilla = semilla * 1664525u + 1013904223u;
+  return minimo + semilla % (maximo - minimo + 1);
+}
+
+int main() {
+  // El reloj de 32 bits vuelve a cero mientras hay eventos pendientes.
+  assert(!plazoCumplido(UINT32_MAX - 100, 20));
+  assert(!plazoCumplido(19, 20));
+  assert(plazoCumplido(20, 20));
+  assert(plazoCumplido(30, UINT32_MAX - 10));
+  if (!BITO_FAST_TEST) {
+    assert(BITO_MENSAJE_MIN_MS == 180000 && BITO_MENSAJE_MAX_MS == 600000);
+    assert(BITO_MENSAJE_MS == 60000);
+    assert(BITO_CANTO_MIN_MS == 120000 && BITO_CANTO_MAX_MS == 360000);
+  }
+  LineaMensaje linea;
+  assert(linea.preparar("áéíóú ÁÉÍÓÚ"));
+  assert(linea.preparar("ñÑ ¿? ¡! üÜ…"));
+  assert(!linea.preparar("Esta frase es demasiado larga para entrar en un cartel."));
+  for (const auto &frase : FRASES) {
+    assert(linea.preparar(frase.texto));
+    int cursor = linea.x;
+    for (int i = 0; i < linea.cantidad; ++i) {
+      const auto &g = *linea.letras[i];
+      const int margen = BITO_CARTEL_ANCHO / 2 - BITO_CARTEL_MARGEN;
+      assert(cursor + g.x >= BITO_CENTER_X - margen);
+      assert(cursor + g.x + g.ancho <= BITO_CENTER_X + margen);
+      assert(linea.base + g.y >= 3);
+      assert(linea.base + g.y + g.alto <= BITO_CARTEL_ALTO - 3);
+      assert(size_t(g.offset) + (g.ancho * g.alto + 3) / 4 <= sizeof(PIXELES_BITO));
+      cursor += g.avance;
+    }
+  }
+
+  Mensajes m;
+  uint32_t ahora = UINT32_MAX - 100;
+  m.programar(ahora, azar);
+  const Frase *anteriores[3] = {};
+  for (int i = 0; i < 2000; ++i) {
+    const Emocion emocion = Emocion(i % EMOCION_CANTIDAD);
+    assert(m.espera >= BITO_MENSAJE_MIN_MS && m.espera <= BITO_MENSAJE_MAX_MS);
+    ahora += m.espera;
+    m.actualizar(ahora - 1, emocion, false, azar);
+    m.actualizar(ahora, emocion, true, azar);
+    assert(!m.actual && intervalos == i + 1);
+    ahora += 350;
+    m.actualizar(ahora, emocion, false, azar);
+    const Frase *f = m.actual;
+    assert(f && f->tipo == (i % 2 ? AFECTIVA : ESPONTANEA));
+    assert(f->contexto != SOLO_CON_SUENO && f->contexto != SOLO_BATERIA &&
+           f->contexto != SOLO_HAMBRE && f->contexto != SOLO_PASEO &&
+           f->contexto != SOLO_CANCION && f->contexto != SOLO_MERIENDA);
+    for (auto previa : anteriores) assert(previa != f);
+    anteriores[i % 3] = f;
+    if (emocion != CONTENTO && emocion != MUY_CONTENTO) assert(f->contexto != SOLO_ALEGRE);
+    ahora += BITO_MENSAJE_MS;
+    m.actualizar(ahora - 1, emocion, true, azar);
+    assert(m.actual == f);
+    m.actualizar(ahora, emocion, true, azar);
+    assert(!m.actual && m.desde == ahora && intervalos == i + 2);
+  }
+  for (int i = 0; i < 3; ++i) {
+    ahora += m.espera;
+    m.actualizar(ahora - 1, CONTENTO, false, azar, true);
+    assert(!m.actual);
+    m.actualizar(ahora, CONTENTO, false, azar, true);
+    assert(m.actual && (m.actual->contexto == SOLO_CON_SUENO) == (i == 0));
+    ahora += BITO_MENSAJE_MS;
+    m.actualizar(ahora, CONTENTO, false, azar, true);
+  }
+  Mensajes baja;
+  baja.programar(ahora, azar);
+  ahora += baja.espera;
+  baja.actualizar(ahora, CONTENTO, false, azar, true, true);
+  assert(baja.actual && baja.actual->contexto == SOLO_BATERIA);
+
+  Mensajes hambre;
+  hambre.programar(ahora, azar);
+  ahora += hambre.espera;
+  hambre.actualizar(ahora, CONTENTO, false, azar, false, false, Vida::JUVENTUD, 0, true);
+  assert(hambre.actual && hambre.actual->contexto == SOLO_HAMBRE);
+
+  bool vioPaseo = false;
+  for (int i = 0; i < 80 && !vioPaseo; ++i) {
+    Mensajes recuerdo;
+    recuerdo.programar(ahora, azar);
+    ahora += recuerdo.espera;
+    recuerdo.actualizar(ahora, CONTENTO, false, azar, false, false, Vida::JUVENTUD, 0,
+                        false, true, false, false);
+    assert(recuerdo.actual);
+    assert(recuerdo.actual->contexto != SOLO_CANCION &&
+           recuerdo.actual->contexto != SOLO_MERIENDA);
+    vioPaseo = recuerdo.actual->contexto == SOLO_PASEO;
+    ahora += BITO_MENSAJE_MS;
+  }
+  assert(vioPaseo);
+}

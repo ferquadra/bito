@@ -377,15 +377,19 @@ inline bool varianteLista(const Tema &base, Tema &salida, int variante, uint64_t
   return variante == 1;
 }
 
+// frasesMax 0 deja la pieza entera. 1 es el fragmento de oído. 2 alarga la niñez
+// con la misma melodía, sin cambiar tempo ni notas.
 inline void interpretar(const Tema &t, Melodia &m, int tonica, bool fragmento, int tempoPct = 100,
-                        int curvaExtra = 0, int fuerzaPct = 100, int edadPct = 100) {
+                        int curvaExtra = 0, int fuerzaPct = 100, int edadPct = 100,
+                        int frasesMax = 0) {
   const int escala[] = {523, 587, 659, 784, 880, 1047, 1175, 1319};
   m.cantidad = 0;
   const int base = acotar(tonica, 0, 1);
   const int tempo = acotar(tempoPct, 85, 115);
+  const int corte = frasesMax > 0 ? frasesMax : (fragmento ? 1 : 0);
   for (int i = 0; i < t.cantidad && m.cantidad < 48; ++i) {
     const NotaRelativa &n = t.notas[i];
-    if (fragmento && n.frase > 1) break;
+    if (corte && n.frase > corte) break;
     const int hz = escala[acotar(base + n.grado, 0, 7)];
     const int curva = 18 + (n.grado % 3) * 8 + curvaExtra;
     const bool inicio = n.frase == 1;
@@ -424,13 +428,14 @@ inline bool piezaOido(int paso, uint32_t mezcla, int &tema, int &variante, bool 
 }
 
 inline void interpretarVariante(const Tema &base, Melodia &m, int tonica, bool fragmento,
-                                int variante, uint64_t semilla, int edadPct = 100) {
+                                int variante, uint64_t semilla, int edadPct = 100,
+                                int frasesMax = 0) {
   Tema t;
   varianteLista(base, t, variante, semilla);
   const int tempo = variante == 8 ? 92 + int(semilla % 17) : 100;
   const int curva = variante == 4 ? 10 : 0;
   const int fuerza = variante == 2 ? 82 : 100;
-  interpretar(t, m, tonica, fragmento, tempo, curva, fuerza, edadPct);
+  interpretar(t, m, tonica, fragmento, tempo, curva, fuerza, edadPct, frasesMax);
 }
 
 // Bloques de tres temas sin reposición. El favorito abre el bloque si no repite el anterior.

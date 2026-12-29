@@ -7,6 +7,7 @@
 #include "bito_incubacion.h"
 
 enum TipoFrase { ESPONTANEA, AFECTIVA };
+enum IntencionFrase { COMENTARIO, PEDIDO, AVISO };
 enum ContextoFrase { CUALQUIERA, SOLO_ALEGRE, SOLO_CON_SUENO, SOLO_BATERIA, SOLO_HAMBRE,
                      SOLO_PASEO, SOLO_CANCION, SOLO_MERIENDA };
 enum Vocabulario { GENERAL, SALUDO, PRIMERAS, INFANTIL, MAYOR };
@@ -16,37 +17,41 @@ struct Frase {
   TipoFrase tipo;
   ContextoFrase contexto;
   Vocabulario vocabulario;
-  constexpr Frase(const char *t, TipoFrase tipo, ContextoFrase contexto, Vocabulario vocab = GENERAL)
-      : texto(t), tipo(tipo), contexto(contexto), vocabulario(vocab) {}
+  IntencionFrase intencion;
+  constexpr Frase(const char *t, TipoFrase tipo, ContextoFrase contexto, Vocabulario vocab = GENERAL,
+                  IntencionFrase intencion = COMENTARIO)
+      : texto(t), tipo(tipo), contexto(contexto), vocabulario(vocab), intencion(intencion) {}
 };
 
-constexpr Frase FRASE_ENERGIA{"¡Ya tengo energía!", AFECTIVA, CUALQUIERA};
+constexpr Frase FRASE_ENERGIA{"¡Ya tengo energía!", AFECTIVA, CUALQUIERA, GENERAL, AVISO};
 
 constexpr Frase FRASES[] = {
-  {"Necesito recargarme", ESPONTANEA, SOLO_BATERIA},
-  {"Tengo sueñito", ESPONTANEA, SOLO_CON_SUENO},
-  {"Tengo hambrita", ESPONTANEA, SOLO_HAMBRE},
+  {"Necesito recargarme", ESPONTANEA, SOLO_BATERIA, GENERAL, AVISO},
+  {"Tengo sueñito", ESPONTANEA, SOLO_CON_SUENO, GENERAL, AVISO},
+  {"Tengo hambrita", ESPONTANEA, SOLO_HAMBRE, GENERAL, AVISO},
   {"Fuimos de paseo", ESPONTANEA, SOLO_PASEO},
   {"Canté una canción", ESPONTANEA, SOLO_CANCION},
   {"Qué rica frutilla", ESPONTANEA, SOLO_MERIENDA},
   {"¡Hola!", ESPONTANEA, CUALQUIERA, SALUDO},
-  {"¡Mimos!", AFECTIVA, CUALQUIERA, PRIMERAS},
-  {"¡Upa!", AFECTIVA, CUALQUIERA, PRIMERAS},
-  {"¡Otra vez!", ESPONTANEA, CUALQUIERA, PRIMERAS},
+  {"¡Mimos!", AFECTIVA, CUALQUIERA, PRIMERAS, PEDIDO},
+  {"¡Upa!", AFECTIVA, CUALQUIERA, PRIMERAS, PEDIDO},
+  {"¡Otra vez!", ESPONTANEA, CUALQUIERA, PRIMERAS, PEDIDO},
   {"¡Mirá!", ESPONTANEA, CUALQUIERA, PRIMERAS},
-  {"¡Un beso!", AFECTIVA, CUALQUIERA, PRIMERAS},
+  {"¡Un beso!", AFECTIVA, CUALQUIERA, PRIMERAS, PEDIDO},
+  {"Estoy contento", ESPONTANEA, SOLO_ALEGRE, PRIMERAS},
+  {"Qué lindo estar acá", ESPONTANEA, CUALQUIERA, PRIMERAS},
+  {"¡Qué lindo día!", ESPONTANEA, SOLO_ALEGRE, PRIMERAS},
   {"¡Ya sé saltar!", ESPONTANEA, SOLO_ALEGRE, INFANTIL},
-  {"¿Me das la mano?", AFECTIVA, CUALQUIERA, INFANTIL},
+  {"¿Me das la mano?", AFECTIVA, CUALQUIERA, INFANTIL, PEDIDO},
   {"Lo lindo lleva tiempo", ESPONTANEA, CUALQUIERA, MAYOR},
   {"Hoy aprendí algo", ESPONTANEA, CUALQUIERA, MAYOR},
   {"Qué bien hace reír", AFECTIVA, SOLO_ALEGRE, MAYOR},
-  {"¿Qué hacés?", ESPONTANEA, CUALQUIERA},
-  {"¡Qué lindo día!", ESPONTANEA, SOLO_ALEGRE},
+  {"¿Qué hacés?", ESPONTANEA, CUALQUIERA, GENERAL, PEDIDO},
   {"Estoy pensando…", ESPONTANEA, CUALQUIERA},
   {"¡Mirá mis hojitas!", ESPONTANEA, SOLO_ALEGRE},
   {"Tengo una idea…", ESPONTANEA, CUALQUIERA},
   {"¡Acá estoy!", ESPONTANEA, CUALQUIERA, INFANTIL},
-  {"¿Jugamos?", ESPONTANEA, SOLO_ALEGRE},
+  {"¿Jugamos?", ESPONTANEA, SOLO_ALEGRE, GENERAL, PEDIDO},
   {"¡Qué divertido!", ESPONTANEA, SOLO_ALEGRE},
   {"¡Me gusta cantar!", ESPONTANEA, SOLO_ALEGRE},
   {"Hoy estoy curioso.", ESPONTANEA, SOLO_ALEGRE},
@@ -58,8 +63,8 @@ constexpr Frase FRASES[] = {
   {"¡Te quiero!", AFECTIVA, CUALQUIERA},
   {"Me gusta verte.", AFECTIVA, CUALQUIERA},
   {"¡Qué lindo verte!", AFECTIVA, CUALQUIERA},
-  {"¿Me hacés mimos?", AFECTIVA, CUALQUIERA},
-  {"¡Un abracito!", AFECTIVA, CUALQUIERA, INFANTIL},
+  {"¿Me hacés mimos?", AFECTIVA, CUALQUIERA, GENERAL, PEDIDO},
+  {"¡Un abracito!", AFECTIVA, CUALQUIERA, INFANTIL, PEDIDO},
   {"Me gusta estar acá.", AFECTIVA, CUALQUIERA},
   {"Sos mi amigo.", AFECTIVA, CUALQUIERA},
   {"¡Gracias!", AFECTIVA, CUALQUIERA},
@@ -68,6 +73,8 @@ constexpr Frase FRASES[] = {
   {"¡Qué lindos mimos!", AFECTIVA, SOLO_ALEGRE},
   {"¡Te quiero mucho!", AFECTIVA, CUALQUIERA},
 };
+
+inline bool esPedido(const Frase &frase) { return frase.intencion == PEDIDO; }
 
 // Medir la tinta visible, no la cantidad de bytes UTF-8. Se hace una sola
 // vez por frase, guardando los glifos para reutilizarlos en cada cuadro.
@@ -112,11 +119,21 @@ struct Mensajes {
   const Frase *actual = nullptr;
   LineaMensaje linea;
   uint32_t desde = 0, espera = 0;
+  uint32_t pausaMin = BITO_MENSAJE_MIN_MS, pausaMax = BITO_MENSAJE_MAX_MS;
 
   void programar(uint32_t ahora, Azar azar) {
     actual = nullptr;
     desde = ahora;
-    espera = azar(BITO_MENSAJE_MIN_MS, BITO_MENSAJE_MAX_MS);
+    espera = azar(pausaMin, pausaMax);
+  }
+
+  void fijarPausa(uint32_t minimo, uint32_t maximo) {
+    pausaMin = minimo;
+    pausaMax = maximo;
+  }
+
+  void ocultar(uint32_t ahora, Azar azar) {
+    if (actual) programar(ahora, azar);
   }
 
   bool cabe(const char *texto, bool cinta) const {
@@ -147,7 +164,8 @@ struct Mensajes {
                   bool conSueno = false, bool bateriaBaja = false,
                   uint8_t etapa = Vida::JUVENTUD, uint64_t edadEtapa = 0,
                   bool conHambre = false, bool conPaseo = false,
-                  bool conCancion = false, bool conMerienda = false) {
+                  bool conCancion = false, bool conMerienda = false,
+                  bool permitirPedido = true) {
     if (actual) {
       if (ahora - desde >= BITO_MENSAJE_MS) programar(ahora, azar);
       return;
@@ -158,7 +176,8 @@ struct Mensajes {
     const Frase *opciones[sizeof(FRASES) / sizeof(FRASES[0])];
     int n = 0;
     for (const auto &frase : FRASES) {
-      if (frase.tipo != siguiente || (!alegre && frase.contexto == SOLO_ALEGRE)) continue;
+      if (!alegre && frase.contexto == SOLO_ALEGRE) continue;
+      if (!permitirPedido && frase.intencion == PEDIDO) continue;
       if (&frase == ultimas[0] || &frase == ultimas[1] || &frase == ultimas[2]) continue;
       if (frase.contexto == SOLO_CON_SUENO || frase.contexto == SOLO_BATERIA ||
           frase.contexto == SOLO_HAMBRE) {
@@ -192,7 +211,6 @@ struct Mensajes {
       ultimas[2] = ultimas[1];
       ultimas[1] = ultimas[0];
       ultimas[0] = actual;
-      siguiente = siguiente == ESPONTANEA ? AFECTIVA : ESPONTANEA;
       return;
     }
     programar(ahora, azar);
@@ -209,5 +227,4 @@ struct Mensajes {
   }
 
   const Frase *ultimas[3] = {};
-  TipoFrase siguiente = ESPONTANEA;
 };

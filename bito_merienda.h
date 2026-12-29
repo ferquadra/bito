@@ -9,17 +9,19 @@
 namespace Merienda {
 enum Fase : uint8_t { CALMA, INDICIO, CRECE, ESPERA, GUARDA, COMIDA };
 
-constexpr uint64_t INDICIO_MS = BITO_FAST_TEST ? 20000ULL : 20ULL * 60000ULL;
-constexpr uint64_t OFERTA_MS = BITO_FAST_TEST ? 30000ULL : 30ULL * 60000ULL;
-constexpr uint64_t HAMBRE_MS = BITO_FAST_TEST ? 60000ULL : 60ULL * 60000ULL;
+constexpr uint64_t INDICIO_MS = BITO_FAST_TEST ? 40000ULL : 2ULL * 3600000ULL;
+constexpr uint64_t OFERTA_MS = BITO_FAST_TEST ? 60000ULL : 3ULL * 3600000ULL;
+constexpr uint64_t HAMBRE_MS = BITO_FAST_TEST ? 80000ULL : 4ULL * 3600000ULL;
 constexpr uint32_t INDICIO_DUR_MS = 2000;
-constexpr uint32_t CALMA_INDICIO_MIN_MS = BITO_FAST_TEST ? 8000 : 240000;
-constexpr uint32_t CALMA_INDICIO_MAX_MS = BITO_FAST_TEST ? 12000 : 420000;
+constexpr uint32_t CALMA_INDICIO_MIN_MS = BITO_FAST_TEST ? 20000 : 20UL * 60000UL;
+constexpr uint32_t CALMA_INDICIO_MAX_MS = BITO_FAST_TEST ? 28000 : 28UL * 60000UL;
 constexpr uint32_t CRECE_MS = BITO_FAST_TEST ? 4000 : 8000;
-constexpr uint32_t ESPERA_MS = BITO_FAST_TEST ? 30000 : 30UL * 60000UL;
+constexpr uint32_t ESPERA_MS = BITO_FAST_TEST ? 10000 : 10UL * 60000UL;
 constexpr uint32_t GUARDA_MS = 900;
-constexpr uint32_t REOFERTA_MIN_MS = BITO_FAST_TEST ? 5000 : 180000;
-constexpr uint32_t REOFERTA_MAX_MS = BITO_FAST_TEST ? 10000 : 300000;
+constexpr uint32_t REOFERTA_MIN_MS = BITO_FAST_TEST ? 8000 : 30UL * 60000UL;
+constexpr uint32_t REOFERTA_MAX_MS = BITO_FAST_TEST ? 12000 : 60UL * 60000UL;
+constexpr uint32_t ESCALON_MIN_MS = BITO_FAST_TEST ? 3000 : 120000;
+constexpr uint32_t ESCALON_MAX_MS = BITO_FAST_TEST ? 6000 : 300000;
 constexpr uint32_t COMIDA_MS = 3500;
 constexpr uint32_t ACERCAR_MS = 400;
 constexpr int TALLOS = 4;
@@ -58,6 +60,11 @@ struct Escena {
   uint32_t comidas = 0;
   bool registrada = false;
   bool comidaNueva = false;
+  bool ofertaConsumida = false;
+  bool fraseHambre = false;
+  bool avisoCambio = false;
+  bool tonoOferta = false;
+  bool migradaHambre = false;
   uint32_t (*azar)(uint32_t, uint32_t) = nullptr;
   uint32_t semilla = 1;
   int8_t inclina[TALLOS] = {};
@@ -68,7 +75,14 @@ struct Escena {
   }
 
   bool pideFrase(uint64_t actividad, uint8_t etapa) const {
-    return etapa != Vida::HUEVO && hambre(actividad) >= HAMBRE_MS;
+    return etapa != Vida::HUEVO && !fraseHambre && hambre(actividad) >= HAMBRE_MS;
+  }
+
+  void marcarFrase() {
+    if (!fraseHambre) {
+      fraseHambre = true;
+      avisoCambio = true;
+    }
   }
 
   bool frutaVisible() const {
@@ -138,6 +152,11 @@ struct Escena {
     comidas = n;
     registrada = false;
     comidaNueva = false;
+    ofertaConsumida = false;
+    fraseHambre = false;
+    avisoCambio = false;
+    tonoOferta = false;
+    migradaHambre = false;
     proximo = ahora;
     semilla = 1;
   }
@@ -171,10 +190,13 @@ struct Escena {
         if (ayuno >= OFERTA_MS && libre) {
           fase = CRECE;
           desde = ahora;
+          tonoOferta = !ofertaConsumida && !migradaHambre;
+          ofertaConsumida = true;
+          avisoCambio = true;
           sembrar();
           return;
         }
-        if (libre) {
+        if (libre && ayuno < OFERTA_MS) {
           fase = INDICIO;
           desde = ahora;
         }
@@ -217,6 +239,11 @@ struct Escena {
           fase = CALMA;
           desde = ahora;
           registrada = false;
+          ofertaConsumida = false;
+          fraseHambre = false;
+          migradaHambre = false;
+          tonoOferta = false;
+          avisoCambio = true;
           proximo = ahora + CALMA_INDICIO_MIN_MS;
         }
         return;
@@ -269,10 +296,30 @@ struct Escena {
   }
 };
 
+struct Aviso {
+  uint64_t id, actividadComida;
+  uint32_t version;
+  uint8_t ofertaConsumida, fraseHambre, reservado[2];
+  uint32_t crc;
+
+  uint32_t comprobar() const {
+    const auto *p = reinterpret_cast<const uint8_t *>(this);
+    uint32_t valor = UINT32_MAX;
+    for (size_t i = 0; i < offsetof(Aviso, crc); ++i) {
+      valor ^= p[i];
+      for (int b = 0; b < 8; ++b)
+        valor = (valor >> 1) ^ ((valor & 1) ? 0xedb88320u : 0u);
+    }
+    return ~valor;
+  }
+  bool valida() const { return id && version == 1 && crc == comprobar(); }
+};
+
 void iniciar(uint64_t id, bool escritura, uint64_t actividad, uint8_t etapa);
 void desdeCero(uint64_t actividad);
 const Escena &escena();
 Escena &mutableEscena();
 void guardarSiCome();
+void guardarAvisos();
 void informar();
 }  // namespace Merienda

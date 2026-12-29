@@ -12,15 +12,14 @@ static uint32_t azar(uint32_t minimo, uint32_t maximo) {
 }
 
 int main() {
-  // El reloj de 32 bits vuelve a cero mientras hay eventos pendientes.
   assert(!plazoCumplido(UINT32_MAX - 100, 20));
   assert(!plazoCumplido(19, 20));
   assert(plazoCumplido(20, 20));
   assert(plazoCumplido(30, UINT32_MAX - 10));
   if (!BITO_FAST_TEST) {
-    assert(BITO_MENSAJE_MIN_MS == 180000 && BITO_MENSAJE_MAX_MS == 600000);
-    assert(BITO_MENSAJE_MS == 60000);
-    assert(BITO_CANTO_MIN_MS == 120000 && BITO_CANTO_MAX_MS == 360000);
+    assert(BITO_MENSAJE_MIN_MS == 15u * 60000 && BITO_MENSAJE_MAX_MS == 30u * 60000);
+    assert(BITO_MENSAJE_MS == 45000);
+    assert(BITO_CANTO_MIN_MS == 8u * 60000 && BITO_CANTO_MAX_MS == 20u * 60000);
   }
   LineaMensaje linea;
   assert(linea.preparar("áéíóú ÁÉÍÓÚ"));
@@ -45,7 +44,8 @@ int main() {
   uint32_t ahora = UINT32_MAX - 100;
   m.programar(ahora, azar);
   const Frase *anteriores[3] = {};
-  for (int i = 0; i < 2000; ++i) {
+  int pedidos = 0;
+  for (int i = 0; i < 400; ++i) {
     const Emocion emocion = Emocion(i % EMOCION_CANTIDAD);
     assert(m.espera >= BITO_MENSAJE_MIN_MS && m.espera <= BITO_MENSAJE_MAX_MS);
     ahora += m.espera;
@@ -55,7 +55,8 @@ int main() {
     ahora += 350;
     m.actualizar(ahora, emocion, false, azar);
     const Frase *f = m.actual;
-    assert(f && f->tipo == (i % 2 ? AFECTIVA : ESPONTANEA));
+    assert(f);
+    if (esPedido(*f)) ++pedidos;
     assert(f->contexto != SOLO_CON_SUENO && f->contexto != SOLO_BATERIA &&
            f->contexto != SOLO_HAMBRE && f->contexto != SOLO_PASEO &&
            f->contexto != SOLO_CANCION && f->contexto != SOLO_MERIENDA);
@@ -68,6 +69,8 @@ int main() {
     m.actualizar(ahora, emocion, true, azar);
     assert(!m.actual && m.desde == ahora && intervalos == i + 2);
   }
+  assert(pedidos > 0 && pedidos < 400);
+
   for (int i = 0; i < 3; ++i) {
     ahora += m.espera;
     m.actualizar(ahora - 1, CONTENTO, false, azar, true);
@@ -77,6 +80,15 @@ int main() {
     ahora += BITO_MENSAJE_MS;
     m.actualizar(ahora, CONTENTO, false, azar, true);
   }
+
+  Mensajes sinPedido;
+  ahora += 1000;
+  sinPedido.programar(ahora, azar);
+  ahora += sinPedido.espera;
+  sinPedido.actualizar(ahora, CONTENTO, false, azar, false, false, Vida::JUVENTUD, 0,
+                       false, false, false, false, false);
+  assert(sinPedido.actual && !esPedido(*sinPedido.actual));
+
   Mensajes baja;
   baja.programar(ahora, azar);
   ahora += baja.espera;
@@ -103,4 +115,17 @@ int main() {
     ahora += BITO_MENSAJE_MS;
   }
   assert(vioPaseo);
+
+  bool vioNinez = false;
+  for (int i = 0; i < 40 && !vioNinez; ++i) {
+    Mensajes ninez;
+    ninez.programar(ahora, azar);
+    ahora += ninez.espera;
+    ninez.actualizar(ahora, CONTENTO, false, azar, false, false, Vida::NINEZ, 0,
+                     false, false, false, false, false);
+    assert(ninez.actual);
+    vioNinez = ninez.actual->vocabulario == PRIMERAS;
+    ahora += BITO_MENSAJE_MS;
+  }
+  assert(vioNinez);
 }

@@ -78,10 +78,11 @@ void tareaAudio(void *) {
     const Canto tipo = Canto(pedido);
     if (esTema(tipo)) {
       const auto &tema = Partituras::libro().temas[tipo - TEMA_1];
-      const bool fragmento = Vida::estado().etapa < Vida::JUVENTUD || Partituras::fragmentoPedido();
+      const bool fragmento = Partituras::fragmentoPedido();
+      const int frasesNinez = (!fragmento && Vida::estado().etapa < Vida::JUVENTUD) ? 2 : 0;
       const int edadPct = Vida::estado().etapa == Vida::VEJEZ ? 112 : 100;
       Partituras::interpretarVariante(tema, melodia, 0, fragmento, Partituras::variantePedida(),
-                                      perfil.temas[tipo - TEMA_1], edadPct);
+                                      perfil.temas[tipo - TEMA_1], edadPct, frasesNinez);
     } else {
       // g y el primer motivo siguen usando la canción de 1.1.
       melodia.componer(tipo, pedido >= CANCION ? uint32_t(perfil.temas[0]) : esp_random());

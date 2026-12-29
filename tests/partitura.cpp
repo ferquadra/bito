@@ -39,8 +39,17 @@ int main() {
     else assert(ms >= 15000 && ms <= 22000);
     interpretar(t, temas[i], 0, false);
     interpretar(t, fragmento, 0, true);
+    Melodia ninez;
+    interpretar(t, ninez, 0, false, 100, 0, 100, 100, 2);
+    int msUno = 0, msDos = 0;
+    for (int j = 0; j < fragmento.cantidad; ++j)
+      msUno += fragmento.notas[j].duracionMs + fragmento.notas[j].pausaMs;
+    for (int j = 0; j < ninez.cantidad; ++j)
+      msDos += ninez.notas[j].duracionMs + ninez.notas[j].pausaMs;
     assert(temas[i].cantidad == t.cantidad);
     assert(fragmento.cantidad >= 3 && fragmento.cantidad < t.cantidad);
+    assert(ninez.cantidad > fragmento.cantidad && ninez.cantidad < t.cantidad);
+    assert(msDos >= msUno * 2);
     assert(!mismaFigura(temas[i], cancion));
     for (int j = 0; j < temas[i].cantidad; ++j) {
       const NotaBito &n = temas[i].notas[j];

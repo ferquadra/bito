@@ -1,4 +1,4 @@
-// BITO 1.8 · mascota virtual | Waveshare ESP32-C6-Touch-LCD-1.54
+// BITO 1.8.1 · mascota virtual | Waveshare ESP32-C6-Touch-LCD-1.54
 // Vida autónoma, interacción táctil, mensajes y canto local.
 // Hall permanece intacto en ~/ESP32/Hall/. Sin red, captura ni microSD.
 
@@ -33,6 +33,7 @@
 #include "bito_cinta.h"
 #include "bito_compania.h"
 #include "bito_juegos.h"
+#include "bito_objetos.h"
 
 constexpr int CLK_LCD = 1, MOSI_LCD = 2, DC_LCD = 3, RST_LCD = 4;
 constexpr int LUZ = 6, CS_LCD = 11, CS_SD = 17;
@@ -163,6 +164,7 @@ Juegos::Estado juego;
 Juegos::Pose poseJuego;
 bool juegoInvitado = false;
 bool juegoPendienteToque = false;
+Compania::Modo modoAnterior = Compania::INDEPENDIENTE;
 uint32_t proximoParpadeo = 0;
 uint32_t parpadeoDesde = 0;
 uint32_t parpadeoDuracion = 140;
@@ -218,7 +220,6 @@ int siguienteToque = 0;
 uint32_t ultimaSuelta = 0;
 Mensajes mensajes;
 int cartelY = 0;
-uint32_t cantoDesde = 0, esperaCanto = 0;
 
 static float clampf(float v, float a, float b) {
   return v < a ? a : (v > b ? b : v);
@@ -619,7 +620,7 @@ void atenderSerial(uint32_t ahora) {
                     unsigned(animo.transcurrido), ensayoPensativo, felicidad);
       Serial.printf("escala=%u oro=%u creciendo=%d\n", unsigned(crecimiento.escala),
                     unsigned(crecimiento.oro), crecimiento.activo);
-      Serial.printf("BITO 1.8 ms=%u cuadros=%u max_ms=%u heap=%u min=%u bloque=%u "
+      Serial.printf("BITO 1.8.1 ms=%u cuadros=%u max_ms=%u heap=%u min=%u bloque=%u "
                     "touch=%d audio=%d carteles=%u visible=%d cantos_idle=%u rapido=%d juegos=%d\n",
                     unsigned(ahora), unsigned(cuadros), unsigned(intervaloMaximo),
                     unsigned(ESP.getFreeHeap()), unsigned(ESP.getMinFreeHeap()),
@@ -716,6 +717,13 @@ void atenderSerial(uint32_t ahora) {
   }
 }
 
+void programarJuego(uint32_t ahora) {
+  uint32_t minimo, maximo;
+  Compania::juegoEspera(compania.modo, minimo, maximo);
+  juego.programar(ahora, minimo, maximo);
+  juegoInvitado = false;
+}
+
 void actualizarToque(uint32_t ahora) {
   if (editor.abierto() && !touchListo) return;
   if (modoDemo) {
@@ -732,7 +740,11 @@ void actualizarToque(uint32_t ahora) {
   bool abajo = false;
   if (!leerToque(x, y, abajo)) return;
 
-  if (abajo && !toqueAbajoAntes && juego.activo()) juego.cancelar(ahora, true);
+  if (abajo && !toqueAbajoAntes && juego.activo()) {
+    // Aunque el roce no sea un gesto, el próximo juego espera un plazo nuevo.
+    juego.cancelar(ahora, true);
+    programarJuego(ahora);
+  }
 
   if (editor.abierto()) {
     consumirContacto = false;
@@ -1012,7 +1024,7 @@ void aplicarVida(uint32_t ahora, Pose &p) {
   }
 
   const bool ocupado = animo.activo() || enTransicion || saltando || saltosRestantes > 0 || gesto != GESTO_NADA ||
-                       reaccion != REACCION_NADA || toqueAbajoAntes;
+                       reaccion != REACCION_NADA || toqueAbajoAntes || juego.activo();
   if (!ocupado && emocion != MUY_TRISTE && plazoCumplido(ahora, proximaCuriosidad)) {
     elegirCuriosidad(ahora);
   }
@@ -1149,7 +1161,7 @@ void actualizarAnimo(uint32_t ahora) {
   const bool pausa = editor.abierto() || descanso.despertando || toqueAbajoAntes ||
                      reaccion != REACCION_NADA || enTransicion || saltando || saltosRestantes;
   const bool libre = !mensajes.actual && gesto == GESTO_NADA && curiosidad == CUR_NADA &&
-                     !digitalRead(BITO_PA_CTRL);
+                     !digitalRead(BITO_PA_CTRL) && !juego.activo();
   if (prioridad) ensayoPensativo = false;
   if (ensayoPensativo && !pausa && libre) {
     animo.pensar(ahora, BITO_TRISTE_MIN_MS);
@@ -1325,19 +1337,23 @@ void actualizarAnimacion(uint32_t ahora) {
 
   aplicarRutina(ahora, p);
   aplicarMerienda(ahora, p);
-  anotarHojaJuego(p);
   if (poseJuego.activo && reaccion == REACCION_NADA && !saltando) {
-    p.miradaX = poseJuego.miradaX;
-    p.miradaY = poseJuego.miradaY;
-    if (poseJuego.brazo) p.brazo = poseJuego.brazo;
-    if (poseJuego.bocaCurva) p.bocaCurva = poseJuego.bocaCurva;
+    const float peso = poseJuego.peso;
+    p.miradaX = lerpf(p.miradaX, poseJuego.miradaX, peso);
+    p.miradaY = lerpf(p.miradaY, poseJuego.miradaY, peso);
+    p.brazo = lerpf(p.brazo, poseJuego.brazo, peso);
+    p.brazoDer = poseJuego.brazoDer * peso;
+    p.hojaCaida += poseJuego.hojaCaida * peso;
+    p.ojoFeliz = fmaxf(p.ojoFeliz, poseJuego.feliz * peso);
+    if (poseJuego.feliz > 0.5f) p.ojoAbierto = 1.f;
+    p.bocaCurva = lerpf(p.bocaCurva, 1.f, poseJuego.feliz * peso);
+    p.bocaAncho = lerpf(p.bocaAncho, 40.f, poseJuego.feliz * peso);
     if (poseJuego.bocaRedonda && p.canto < 0.08f) {
-      p.bocaAbierta = poseJuego.bocaAbierta;
-      p.bocaAncho = poseJuego.bocaAncho;
+      p.bocaAbierta = 0.4f;
+      p.bocaAncho = 17.f;
     }
-    if (poseJuego.ojosCerrados) p.ojoAbierto = 0.f;
-    p.hojaCaida += poseJuego.hojaCaida;
   }
+  anotarHojaJuego(p);
   if (paseo.enRegreso(ahora) && reaccion == REACCION_NADA) {
     const float u = suave(float(ahora - paseo.regresoDesde) / 700.f) *
                     (1.f - suave((float(ahora - paseo.regresoDesde) - 2800.f) / 1400.f));
@@ -1399,7 +1415,7 @@ void hoja(Adafruit_GFX &g, float bx, float by, float tx, float ty, float ancho,
 
 void dibujarBrazo(Adafruit_GFX &g, float lado, const Pose &p, float cx) {
   const float dy = p.bodyDY;
-  const float alza = p.brazo;
+  const float alza = p.brazo + (lado > 0.f ? p.brazoDer : 0.f);
   const float x0 = cx + lado * 60.f;
   const float y0 = bitoY(158.f, dy) + (alza < 0.f ? 8.f : 0.f);
   const float x1 = cx + lado * (72.f + 18.f * (alza > 0.f ? alza : 0.f) + 4.f * (alza < 0.f ? -alza : 0.f));
@@ -1507,28 +1523,38 @@ void dibujarBoca(Adafruit_GFX &g, float x, float y, const Pose &p) {
   }
 }
 
-void programarCanto(uint32_t ahora) {
-  cantoDesde = ahora;
+void programarCanto(uint32_t ahora) { compania.anotarCanto(ahora, azarEntre); }
+
+// La pausa del cartel vive en Mensajes. El cambio de modo la acorta o la alarga.
+void atenderCambioModo(uint32_t ahora) {
+  if (compania.modo == modoAnterior) return;
   const Compania::Plazos p = Compania::plazosDe(compania.modo);
-  esperaCanto = azarEntre(p.cantoMin, p.cantoMax);
-  compania.ultimoCanto = ahora;
-  compania.esperaCanto = esperaCanto;
+  if (!mensajes.actual)
+    mensajes.espera = Compania::ajustarPlazo(ahora, mensajes.desde, mensajes.espera, p.cartelMin,
+                                             p.cartelMax, compania.modo < modoAnterior, azarEntre);
+  if (!juego.activo()) programarJuego(ahora);
+  modoAnterior = compania.modo;
 }
 
+int juegoX(float x) { return BITO_CENTER_X + iround((x - BITO_CENTER_X) * crecimiento.escala / 100.f); }
+int juegoY(float y) { return BITO_SOMBRA_Y + iround((y - BITO_SOMBRA_Y) * crecimiento.escala / 100.f); }
+
+// Puntas de las hojas en pantalla, donde se posa la mariposa.
 void anotarHojaJuego(const Pose &p) {
   const float dy = p.bodyDY;
   const float caida = p.hojaCaida;
   const float vaiven = p.hojaVaiven;
-  juego.hojaIzqX = bitoX(lerpf(93.f + Vida::rasgos().hoja, 78.f, caida), p.bodyDX) + vaiven + p.hojaAgite;
-  juego.hojaIzqY = bitoY(lerpf(25.f, 56.f, caida), dy) + caida * 2.f;
-  juego.hojaDerX = bitoX(lerpf(155.f, 174.f, caida), p.bodyDX) + vaiven - p.hojaAgite * 0.75f;
-  juego.hojaDerY = bitoY(lerpf(40.f - Vida::rasgos().hoja, 66.f, caida), dy) + caida * 2.f;
+  juego.escala = crecimiento.escala / 100.f;
+  juego.hojaIzqX = juegoX(bitoX(lerpf(93.f + Vida::rasgos().hoja, 78.f, caida), p.bodyDX) + vaiven + p.hojaAgite);
+  juego.hojaIzqY = juegoY(bitoY(lerpf(25.f, 56.f, caida), dy) + caida * 2.f);
+  juego.hojaDerX = juegoX(bitoX(lerpf(155.f, 174.f, caida), p.bodyDX) + vaiven - p.hojaAgite * 0.75f);
+  juego.hojaDerY = juegoY(bitoY(lerpf(40.f - Vida::rasgos().hoja, 66.f, caida), dy) + caida * 2.f);
 }
 
 void actualizarMensajesYCanto(uint32_t ahora) {
   const bool ocupado = reaccion != REACCION_NADA || toqueAbajoAntes || enTransicion ||
                        saltando || saltosRestantes > 0 || gesto != GESTO_NADA ||
-                       !AudioBito::permiteAutomatico(ahora);
+                       juego.activo() || !AudioBito::permiteAutomatico(ahora);
   const Frase *anterior = mensajes.actual;
   const Emocion visible = animo.visible(emocion);
   const bool triste = visible == TRISTE || visible == MUY_TRISTE;
@@ -1557,9 +1583,8 @@ void actualizarMensajesYCanto(uint32_t ahora) {
     }
     // Los carteles cotidianos se muestran en silencio.
   }
-  if (anterior && !mensajes.actual) compania.anotarCartel(ahora, azarEntre);
   if (sonidoPermitido && !ocupado && !mensajes.actual && AudioBito::disponible() &&
-      ahora - cantoDesde >= esperaCanto) {
+      compania.venceCanto(ahora)) {
     static int hastaCancion = azarEntre(3, 5);
     Canto tipo = triste ? CHIRP_SAD : (visible == MUY_CONTENTO ? CHIRP_HAPPY : CHIRP_IDLE);
     if (animo.gesto() == Animo::PIENSA) tipo = CHIRP_CURIOUS;
@@ -1667,8 +1692,13 @@ void dibujarPlanta(Adafruit_GFX &g, uint32_t ahora) {
   hoja(g, float(x), float(y - radio + 1), float(x + 4), float(y - radio - 4), 2.4f, C_HOJA, C_HOJA2);
 }
 
-void dibujarBito(Adafruit_GFX &g, const Pose &p) {
+void dibujarJuego(Lienzo &g) {
+  Objetos::dibujar({g.getBuffer(), g.width(), g.height(), g.origenY}, juego.tipo, poseJuego, C_SOMBRA);
+}
+
+void dibujarBito(Lienzo &g, const Pose &p) {
   g.fillScreen(C_FONDO);
+  if (poseJuego.detras) dibujarJuego(g);
 
   const float cx = float(BITO_CENTER_X) + p.bodyDX;
   const float dy = p.bodyDY;
@@ -1758,85 +1788,6 @@ void dibujarBito(Adafruit_GFX &g, const Pose &p) {
     dibujarLagrima(g, gotas[i].x, gotas[i].y, gotas[i].escala);
   }
   dibujarPlanta(g, ultimoCuadro);
-}
-
-int juegoX(float x) {
-  return crecimiento.escala == 100 ? iround(x)
-      : BITO_CENTER_X + (iround(x) - BITO_CENTER_X) * int(crecimiento.escala) / 100;
-}
-int juegoY(float y) {
-  return crecimiento.escala == 100 ? iround(y)
-      : BITO_SOMBRA_Y + (iround(y) - BITO_SOMBRA_Y) * int(crecimiento.escala) / 100;
-}
-int juegoR(float r) {
-  const int v = iround(r * float(crecimiento.escala) / 100.f);
-  return v < 1 ? 1 : v;
-}
-
-bool juegoLibre(int x, int y, int r) {
-  if (y - r < 44) return false;
-  if (mostrarCinta && x - r < 48 && y - r < 58) return false;
-  return x + r >= 0 && x - r <= 239 && y + r <= 239;
-}
-
-void dibujarObjetoJuego(Adafruit_GFX &g, const Juegos::Objeto &o, uint16_t color) {
-  if (!o.visible) return;
-  const int x = juegoX(o.x), y = juegoY(o.y + poseVisible.bodyDY), r = juegoR(o.r);
-  if (!juegoLibre(x, y, r)) return;
-  g.fillCircle(x, y, r, color);
-}
-
-void dibujarJuego(Adafruit_GFX &g) {
-  if (!poseJuego.activo) return;
-  if (juego.tipo == Juegos::MARIPOSA && poseJuego.a.visible) {
-    const int x = juegoX(poseJuego.a.x);
-    const int y = juegoY(poseJuego.a.y + poseVisible.bodyDY + poseJuego.hojaBaja);
-    const int r = juegoR(poseJuego.a.r * poseJuego.a.extra);
-    if (juegoLibre(x, y, r + 4)) {
-      const uint16_t coral = rgb565(0xF0, 0x7A, 0x72);
-      const uint16_t punto = rgb565(0xF2, 0xD2, 0x4A);
-      g.fillCircle(x - r, y, r, coral);
-      g.fillCircle(x + r, y, r, coral);
-      g.fillCircle(x - r / 2, y - r / 2, r / 2 + 1, coral);
-      g.fillCircle(x + r / 2, y - r / 2, r / 2 + 1, coral);
-      g.fillCircle(x, y, 2, C_CARA);
-      g.fillCircle(x - r, y, 2, punto);
-      g.fillCircle(x + r, y, 2, punto);
-    }
-  } else if (juego.tipo == Juegos::PELOTA && poseJuego.a.visible) {
-    const int x = juegoX(poseJuego.a.x);
-    const int y = juegoY(poseJuego.a.y - poseJuego.a.extra);
-    const int r = juegoR(poseJuego.a.r);
-    if (juegoLibre(x, y, r)) {
-      g.fillEllipse(juegoX(poseJuego.a.x), juegoY(214.f), r, 3, C_SOMBRA);
-      g.fillCircle(x, y, r, rgb565(0xE2, 0x3B, 0x4A));
-      g.fillRect(x - r, y - 2, r * 2, 4, rgb565(0xF6, 0xE7, 0xC1));
-      g.drawFastHLine(x - r + 2, y - r / 2, r * 2 - 4, rgb565(0xF2, 0xD2, 0x4A));
-    }
-  } else if (juego.tipo == Juegos::BURBUJAS) {
-    const Juegos::Objeto *bs[3] = {&poseJuego.a, &poseJuego.b, &poseJuego.c};
-    for (int i = 0; i < 3; ++i) {
-      if (!bs[i]->visible) continue;
-      const int x = juegoX(bs[i]->x), y = juegoY(bs[i]->y), r = juegoR(bs[i]->r);
-      if (!juegoLibre(x, y, r)) continue;
-      if (bs[i]->extra > 0.f) {
-        g.drawPixel(x - r, y, C_BLANCO);
-        g.drawPixel(x + r, y, rgb565(0xF1, 0x84, 0x91));
-        continue;
-      }
-      g.drawCircle(x, y, r, rgb565(0x6E, 0xCA, 0xFA));
-      g.drawPixel(x - r / 3, y - r / 3, C_BLANCO);
-      g.drawPixel(x + r / 4, y - r / 4, rgb565(0xF1, 0x84, 0x91));
-    }
-  } else if (juego.tipo == Juegos::AVION && poseJuego.a.visible) {
-    const int x = juegoX(poseJuego.a.x), y = juegoY(poseJuego.a.y);
-    if (juegoLibre(x, y, juegoR(16.f))) {
-      g.fillTriangle(x + 14, y, x - 12, y - 8, x - 12, y + 8, rgb565(0xF6, 0xF0, 0xDC));
-      g.fillTriangle(x + 8, y, x - 10, y - 5, x - 4, y, rgb565(0x8E, 0xD4, 0xF0));
-      g.fillTriangle(x + 4, y + 1, x - 10, y + 6, x - 2, y + 1, rgb565(0x3A, 0x7C, 0xA5));
-      if (poseJuego.b.visible) g.fillCircle(juegoX(poseJuego.b.x), juegoY(poseJuego.b.y), 2, C_PANZA);
-    }
-  }
 }
 
 bool reservarLienzo() {
@@ -1964,7 +1915,7 @@ void presentarCuadro() {
       lienzo->escala = crecimiento.escala;
       dibujarBito(*lienzo, poseVisible);
       lienzo->escala = 100;
-      dibujarJuego(*lienzo);
+      if (!poseJuego.detras) dibujarJuego(*lienzo);
       if (nacimiento.presentando)
         Cascaron::dibujar(*lienzo, Vida::estado().edadMs, 1100, false,
                           C_CUERPO, C_PANZA, C_CONTORNO, C_SOMBRA);
@@ -2138,6 +2089,7 @@ void cambiarRutina(uint32_t ahora, bool ajuste, bool dormia) {
     emocion = emocionDesdeFelicidad(felicidad);
     if (!descanso.vigilia)
       compania.entrarVigilia(Vida::estado().actividadMs, ahora, azarEntre);
+    programarJuego(ahora);
   }
   if (ajuste || dormia || !sonidoPermitido) reprogramarEscena(ahora);
   else {
@@ -2362,6 +2314,7 @@ void loop() {
     if (vigiliaNormal && !compania.enVigilia)
       compania.entrarVigilia(Vida::estado().actividadMs, ahora, azarEntre);
     if (vigiliaNormal) compania.actualizar(Vida::estado().actividadMs, ahora, azarEntre);
+    atenderCambioModo(ahora);
     const bool escenaLibre = BITO_JUEGOS && vigiliaNormal &&
         descanso.etapa != Descanso::SOMNOLENCIA && !Bateria::baja() &&
         reaccion == REACCION_NADA && !mensajes.actual && !animo.activo() &&
@@ -2387,31 +2340,26 @@ void loop() {
         juego.cancelar(ahora, true);
       juego.actualizar(ahora);
       if (!juego.activo()) {
-        juegoInvitado = false;
-        uint32_t jmin, jmax;
-        Compania::juegoEspera(compania.modo, jmin, jmax);
-        juego.programar(ahora, jmin, jmax);
+        programarJuego(ahora);
+        proximaCuriosidad = ahora + esperaCuriosidad();
+        proximoGesto = ahora + esperaGesto();
       }
     } else if (juegoLibreAhora && plazoCumplido(ahora, juego.proximo)) {
       const bool calma = descanso.etapa == Descanso::CALMA;
       const Juegos::Tipo elegido = juego.siguiente(calma);
       if (elegido != Juegos::NINGUNO) juego.empezar(ahora, elegido);
-      else {
-        uint32_t jmin, jmax;
-        Compania::juegoEspera(compania.modo, jmin, jmax);
-        juego.programar(ahora, jmin, jmax);
-      }
+      else programarJuego(ahora);
     }
-    poseJuego = juego.pose(ahora);
   }
   const uint32_t intervalo = ahora - ultimoCuadro;
   if (intervalo >= CUADRO_MS) {
     if (intervalo > intervaloMaximo) intervaloMaximo = intervalo;
+    poseJuego = juego.pose(ahora);
     actualizarAnimacion(ahora);
     ultimoCuadro = ahora;
     if (!descanso.vigilia) actualizarMensajesYCanto(ahora);
-    if (!juego.activo()) poseJuego = {};
-    else poseJuego = juego.pose(ahora);
+    // Repetir con las hojas de este cuadro y con lo que haya cancelado un cartel.
+    poseJuego = juego.pose(ahora);
     presentarCuadro();
     digitalWrite(LUZ, HIGH);
     ++cuadros;

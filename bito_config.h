@@ -2,7 +2,7 @@
 
 #include <stdint.h>
 
-// BITO 1.8 · configuración para uso normal.
+// BITO 1.8.1 · configuración para uso normal.
 // Ajustar acá después de mirar la pantalla real.
 
 constexpr int BITO_CENTER_X = 120;
@@ -118,6 +118,12 @@ constexpr uint32_t BITO_JUEGO_INDEP_MIN_MS = BITO_FAST_TEST ? 8000 : 5UL * 60000
 constexpr uint32_t BITO_JUEGO_INDEP_MAX_MS = BITO_FAST_TEST ? 14000 : 9UL * 60000;
 constexpr uint32_t BITO_JUEGO_TRANQ_MIN_MS = BITO_FAST_TEST ? 12000 : 12UL * 60000;
 constexpr uint32_t BITO_JUEGO_TRANQ_MAX_MS = BITO_FAST_TEST ? 20000 : 20UL * 60000;
+// Duración completa de cada escena. Las coreografías de bito_juegos.h usan
+// estos tiempos: cambiarlos exige ajustar también sus claves.
+constexpr uint32_t BITO_JUEGO_MARIPOSA_MS = 24000;
+constexpr uint32_t BITO_JUEGO_PELOTA_MS = 20000;
+constexpr uint32_t BITO_JUEGO_BURBUJAS_MS = 28000;
+constexpr uint32_t BITO_JUEGO_AVION_MS = 24000;
 constexpr uint32_t BITO_JUEGO_SALIDA_MS = 250;
 constexpr uint32_t BITO_JUEGO_TOQUE_UNO_DE = 5;
 

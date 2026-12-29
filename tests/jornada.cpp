@@ -26,8 +26,7 @@ int main() {
     uint32_t ahora = 0;
     int canciones = 0, trinos = 0, pedidos = 0, ofertas = 0, frases = 0;
     int hastaCancion = 3 + int(semilla0 % 3);
-    uint32_t ultimoPedidoVentana = 0;
-    int pedidosVentana = 0;
+    uint32_t ultimoPedido = 0;
     const uint32_t paso = 1000;
     const uint32_t dia = 14u * 3600u * 1000u;
     uint32_t proximoCanto = secuencia(semilla, BITO_CANTO_SOCIAL_MIN_MS, BITO_CANTO_SOCIAL_MAX_MS);
@@ -57,14 +56,12 @@ int main() {
         ultimoCanto = ahora;
         proximoCanto = secuencia(semilla, p.cantoMin, p.cantoMax);
       }
-      if (cia.puedePedido(ahora) && ahora - ultimoPedidoVentana >= BITO_AFECTO_MS) {
+      if (cia.puedePedido(ahora)) {
+        assert(ahora - ultimoPedido >= BITO_AFECTO_MS);
         ++pedidos;
-        ++pedidosVentana;
         cia.anotarPedido(ahora);
-        ultimoPedidoVentana = ahora;
+        ultimoPedido = ahora;
       }
-      if (ahora - ultimoPedidoVentana >= BITO_AFECTO_MS) pedidosVentana = 0;
-      assert(pedidosVentana <= 1);
     }
     cancionesTotales += canciones;
     if (!canciones) ++sinCancion;

@@ -44,6 +44,23 @@ int main() {
   const uint32_t ajustado = ajustarPlazo(10000, 1000, 20000, 8000, 12000, true, fijo);
   assert(ajustado >= 9000 + BITO_CANAL_MINIMO_MS);
 
+  // Un mimo antes de dormir no deja el modo social para la mañana siguiente.
+  Estado noche;
+  noche.entrarVigilia(0, 0, fijo);
+  noche.contacto(1000, 1000, fijo);
+  noche.salirVigilia();
+  noche.entrarVigilia(2000, 36000000, fijo);
+  assert(noche.modo == INDEPENDIENTE);
+
+  // Volver a social acorta la espera larga del canto.
+  Estado vuelta;
+  vuelta.entrarVigilia(0, 0, fijo);
+  vuelta.actualizar(BITO_MODO_TRANQUILO_MS, 1000, fijo);
+  vuelta.anotarCanto(1000, [](uint32_t, uint32_t maximo) { return maximo; });
+  assert(vuelta.esperaCanto == BITO_CANTO_TRANQ_MAX_MS);
+  vuelta.contacto(BITO_MODO_TRANQUILO_MS + 1000, 2000, fijo);
+  assert(vuelta.esperaCanto == BITO_CANTO_SOCIAL_MAX_MS);
+
   const Plazos social = plazosDe(SOCIAL);
   const Plazos quieto = plazosDe(TRANQUILO);
   assert(social.cancion && social.pedido && !social.juego);

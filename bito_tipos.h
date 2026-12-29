@@ -37,6 +37,7 @@ struct Pose {
   float lengua;
   float brilloHumedo;
   float llanto;
+  float brazoDer = 0.f;  // alza extra del brazo derecho de la pantalla
 };
 
 enum Curiosidad : uint8_t {

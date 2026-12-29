@@ -77,7 +77,6 @@ struct Estado {
   bool enVigilia = false;
   Modo modo = INDEPENDIENTE;
   uint32_t ultimoCanto = 0, esperaCanto = 0;
-  uint32_t ultimoCartel = 0, esperaCartel = 0;
   uint32_t ultimoPedido = 0;
   bool pedidoBloqueado = true;
 
@@ -91,16 +90,16 @@ struct Estado {
     if (!huboContacto) marcaContacto = actividad;
     modo = modoDe(sinContacto(actividad), huboContacto);
     const Plazos p = plazosDe(modo);
-    ultimoCanto = ultimoCartel = ahora;
+    ultimoCanto = ahora;
     esperaCanto = azar ? azar(p.cantoMin, p.cantoMax) : p.cantoMin;
-    esperaCartel = azar ? azar(p.cartelMin, p.cartelMax) : p.cartelMin;
     if (!ultimoPedido) {
       ultimoPedido = ahora;
       pedidoBloqueado = true;
     }
   }
 
-  void salirVigilia() { enVigilia = false; }
+  // Un mimo de la noche anterior no cuenta al despertar.
+  void salirVigilia() { enVigilia = huboContacto = false; }
 
   void contacto(uint64_t actividad, uint32_t ahora, uint32_t (*azar)(uint32_t, uint32_t)) {
     const Modo previo = modo;
@@ -111,8 +110,6 @@ struct Estado {
       const Plazos p = plazosDe(SOCIAL);
       esperaCanto = ajustarPlazo(ahora, ultimoCanto, esperaCanto, p.cantoMin, p.cantoMax,
                                  true, azar);
-      esperaCartel = ajustarPlazo(ahora, ultimoCartel, esperaCartel, p.cartelMin, p.cartelMax,
-                                  true, azar);
     }
   }
 
@@ -124,8 +121,6 @@ struct Estado {
     const Plazos p = plazosDe(nuevo);
     esperaCanto = ajustarPlazo(ahora, ultimoCanto, esperaCanto, p.cantoMin, p.cantoMax,
                                masActivo, azar);
-    esperaCartel = ajustarPlazo(ahora, ultimoCartel, esperaCartel, p.cartelMin, p.cartelMax,
-                                masActivo, azar);
     modo = nuevo;
     return modo;
   }
@@ -146,13 +141,6 @@ struct Estado {
     esperaCanto = azar ? azar(p.cantoMin, p.cantoMax) : p.cantoMin;
   }
 
-  void anotarCartel(uint32_t ahora, uint32_t (*azar)(uint32_t, uint32_t)) {
-    const Plazos p = plazosDe(modo);
-    ultimoCartel = ahora;
-    esperaCartel = azar ? azar(p.cartelMin, p.cartelMax) : p.cartelMin;
-  }
-
   bool venceCanto(uint32_t ahora) const { return ahora - ultimoCanto >= esperaCanto; }
-  bool venceCartel(uint32_t ahora) const { return ahora - ultimoCartel >= esperaCartel; }
 };
 }  // namespace Compania

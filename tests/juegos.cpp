@@ -35,11 +35,17 @@ static void recorrerEscena(Juegos::Tipo tipo, float escala, bool espejo, uint32_
     if (tipo == BURBUJAS)
       for (int i = 0; dt && i < BURBUJAS_MAX; ++i)
         if (previa.o[i].visible && !p.o[i].visible) assert(previa.o[i].rompe > 0.85f);
+    // En la unión de dos rondas tampoco saltan los brazos ni la forma.
+    if (dt) {
+      assert(fabsf(p.brazoDer - previa.brazoDer) < 0.25f);
+      assert(fabsf(p.feliz - previa.feliz) < 0.25f);
+      if (tipo != MARIPOSA) assert(fabsf(p.o[0].sy - previa.o[0].sy) < 0.2f);
+    }
     salida |= e.fase == SALIDA;
     feliz |= p.feliz > 0.9f;
     previa = p;
   }
-  assert(dt == duracion(tipo));
+  assert(dt >= duracion(tipo) && dt < duracion(tipo) + 40);
   assert(salida && feliz);
   for (const Objeto &o : previa.o) assert(fuera(o));
 }

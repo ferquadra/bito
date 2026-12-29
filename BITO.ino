@@ -1,4 +1,4 @@
-// BITO 1.8.1 · mascota virtual | Waveshare ESP32-C6-Touch-LCD-1.54
+// BITO 1.8.2 · mascota virtual | Waveshare ESP32-C6-Touch-LCD-1.54
 // Vida autónoma, interacción táctil, mensajes y canto local.
 // Hall permanece intacto en ~/ESP32/Hall/. Sin red, captura ni microSD.
 
@@ -484,7 +484,7 @@ void ajustarFelicidad(int delta) {
 }
 
 void sincronizarEmocion(uint32_t ahora) {
-  if (BITO_DEBUG_EXPRESSIONS) return;
+  if (BITO_DEBUG_EXPRESSIONS || juego.activo()) return;
   const Emocion deseada = emocionDesdeFelicidad(felicidad);
   if (deseada != emocion) pedirEmocion(deseada, ahora);
   if (deseada == MUY_TRISTE) generarGotas = (reaccion != REACCION_CARICIA && reaccion != REACCION_COSQUILLAS);
@@ -533,7 +533,7 @@ void reconocerCaricia(uint32_t ahora) {
   iniciarReaccion(REACCION_CARICIA, ahora, BITO_CARICIA_MS);
   AudioBito::cantar(CHIRP_AFFECTION, true);
   ++cantidadGestos;
-  compania.contacto(Vida::estado().actividadMs, ahora, azarEntre);
+  compania.contacto(Vida::estado().actividadMs);
   if (BITO_DEBUG) Serial.printf("Caricia felicidad %d\n", felicidad);
 }
 
@@ -546,7 +546,7 @@ void reconocerCosquillas(uint32_t ahora) {
   iniciarReaccion(REACCION_COSQUILLAS, ahora, BITO_COSQUILLAS_MS);
   AudioBito::cantar(CHIRP_HAPPY, true);
   ++cantidadGestos;
-  compania.contacto(Vida::estado().actividadMs, ahora, azarEntre);
+  compania.contacto(Vida::estado().actividadMs);
   if (BITO_DEBUG) Serial.printf("Cosquillas felicidad %d\n", felicidad);
 }
 
@@ -556,7 +556,7 @@ void reconocerAtencion(uint32_t ahora, int x, int y) {
   iniciarReaccion(REACCION_ATENCION, ahora, BITO_ATENCION_MS);
   AudioBito::cantar(CHIRP_CURIOUS, true);
   ++cantidadGestos;
-  compania.contacto(Vida::estado().actividadMs, ahora, azarEntre);
+  compania.contacto(Vida::estado().actividadMs);
   parpadeando = true;
   parpadeoDesde = ahora;
   parpadeoDuracion = 160;
@@ -623,7 +623,7 @@ void atenderSerial(uint32_t ahora) {
                     unsigned(animo.transcurrido), ensayoPensativo, felicidad);
       Serial.printf("escala=%u oro=%u creciendo=%d\n", unsigned(crecimiento.escala),
                     unsigned(crecimiento.oro), crecimiento.activo);
-      Serial.printf("BITO 1.8.1 ms=%u cuadros=%u max_ms=%u heap=%u min=%u bloque=%u "
+      Serial.printf("BITO 1.8.2 ms=%u cuadros=%u max_ms=%u heap=%u min=%u bloque=%u "
                     "touch=%d audio=%d carteles=%u visible=%d cantos_idle=%u rapido=%d juegos=%d\n",
                     unsigned(ahora), unsigned(cuadros), unsigned(intervaloMaximo),
                     unsigned(ESP.getFreeHeap()), unsigned(ESP.getMinFreeHeap()),
@@ -721,9 +721,7 @@ void atenderSerial(uint32_t ahora) {
 }
 
 void programarJuego(uint32_t ahora) {
-  uint32_t minimo, maximo;
-  Compania::juegoEspera(compania.modo, minimo, maximo);
-  juego.programar(ahora, minimo, maximo);
+  juego.programar(ahora, BITO_JUEGO_MIN_MS, BITO_JUEGO_MAX_MS);
   juegoInvitado = false;
 }
 
@@ -817,7 +815,7 @@ void actualizarToque(uint32_t ahora) {
         contacto.resultado == REACCION_NADA) {
       Merienda::mutableEscena().empezarComida(ahora);
       ++cantidadGestos;
-      compania.contacto(Vida::estado().actividadMs, ahora, azarEntre);
+      compania.contacto(Vida::estado().actividadMs);
       toqueAbajoAntes = false;
       return;
     }
@@ -1357,7 +1355,9 @@ void actualizarAnimacion(uint32_t ahora) {
     }
   }
   anotarHojaJuego(p);
-  if (paseo.enRegreso(ahora) && reaccion == REACCION_NADA) {
+  // El sensor no distingue un paseo de una mano: festejar solo si no hay nada en curso.
+  if (paseo.enRegreso(ahora) && reaccion == REACCION_NADA && !juego.activo() &&
+      Merienda::escena().fase != Merienda::COMIDA) {
     const float u = suave(float(ahora - paseo.regresoDesde) / 700.f) *
                     (1.f - suave((float(ahora - paseo.regresoDesde) - 2800.f) / 1400.f));
     p.ojoFeliz = u;
@@ -1535,7 +1535,6 @@ void atenderCambioModo(uint32_t ahora) {
   if (!mensajes.actual)
     mensajes.espera = Compania::ajustarPlazo(ahora, mensajes.desde, mensajes.espera, p.cartelMin,
                                              p.cartelMax, compania.modo < modoAnterior, azarEntre);
-  if (!juego.activo()) programarJuego(ahora);
   modoAnterior = compania.modo;
 }
 
@@ -1588,10 +1587,10 @@ void actualizarMensajesYCanto(uint32_t ahora) {
   }
   if (sonidoPermitido && !ocupado && !mensajes.actual && AudioBito::disponible() &&
       compania.venceCanto(ahora)) {
-    static int hastaCancion = azarEntre(3, 5);
+    static int hastaCancion = azarEntre(BITO_CANCION_CADA_MIN, BITO_CANCION_CADA_MAX);
     Canto tipo = triste ? CHIRP_SAD : (visible == MUY_CONTENTO ? CHIRP_HAPPY : CHIRP_IDLE);
     if (animo.gesto() == Animo::PIENSA) tipo = CHIRP_CURIOUS;
-    const bool puedeCancion = plazos.cancion && (visible == CONTENTO || visible == MUY_CONTENTO);
+    const bool puedeCancion = visible == CONTENTO || visible == MUY_CONTENTO;
     if (puedeCancion && --hastaCancion == 0) {
       static Partituras::Turno turno;
       static bool turnoListo = false;
@@ -1603,7 +1602,7 @@ void actualizarMensajesYCanto(uint32_t ahora) {
       tipo = Canto(TEMA_1 + tema);
       Partituras::pedirVariante(turno.siguienteVariante(tema));
       Partituras::pedirFragmento(false);
-      hastaCancion = azarEntre(3, 5);
+      hastaCancion = azarEntre(BITO_CANCION_CADA_MIN, BITO_CANCION_CADA_MAX);
       ++cantidadCanciones;
       if (BITO_FAST_TEST || BITO_DEBUG)
         Serial.printf("Tema espontaneo %d variante %d\n", tema + 1, Partituras::variantePedida());
@@ -2037,7 +2036,7 @@ void setup() {
   mensajes.programar(ahora, azarEntre);
   programarCanto(ahora);
   juego.semilla = uint32_t(Vida::estado().id) ^ 0xA5A5u;
-  juego.programar(ahora, BITO_JUEGO_INDEP_MIN_MS, BITO_JUEGO_INDEP_MAX_MS);
+  juego.programar(ahora, BITO_JUEGO_MIN_MS, BITO_JUEGO_MAX_MS);
   if (!descanso.dormido() && Vida::estado().etapa != Vida::HUEVO)
     compania.entrarVigilia(Vida::estado().actividadMs, ahora, azarEntre);
   if (BITO_FAST_TEST || BITO_DEBUG)
@@ -2211,7 +2210,7 @@ void loop() {
       Merienda::mutableEscena().ocultar(ahora);
     else {
       const bool libre = reaccion == REACCION_NADA && !saltando && !enTransicion &&
-                         !animo.activo() && gesto == GESTO_NADA && !paseo.paseando;
+                         !animo.activo() && gesto == GESTO_NADA;
       const Merienda::Fase previa = Merienda::escena().fase;
       Merienda::mutableEscena().actualizar(ahora, Vida::estado().actividadMs, Vida::estado().etapa, libre);
       if (previa != Merienda::CRECE && Merienda::escena().fase == Merienda::CRECE) {
@@ -2244,9 +2243,6 @@ void loop() {
       Recuerdos::anotar(Recuerdos::PASEO);
       ajustarFelicidad(6);
       Vida::cuidado();
-      if (sonidoPermitido && compania.modo == Compania::SOCIAL &&
-          AudioBito::permiteAutomatico(ahora))
-        AudioBito::cantar(CHIRP_HAPPY, true);
     }
   }
   if (AudioBito::consumirCancionCompleta()) Recuerdos::anotar(Recuerdos::CANCION);
@@ -2316,17 +2312,16 @@ void loop() {
                                Vida::estado().etapa != Vida::HUEVO && !nacimiento.presentando;
     if (vigiliaNormal && !compania.enVigilia)
       compania.entrarVigilia(Vida::estado().actividadMs, ahora, azarEntre);
-    if (vigiliaNormal) compania.actualizar(Vida::estado().actividadMs, ahora, azarEntre);
+    if (vigiliaNormal) compania.actualizar(Vida::estado().actividadMs);
     atenderCambioModo(ahora);
     const bool escenaLibre = BITO_JUEGOS && vigiliaNormal &&
         descanso.etapa != Descanso::SOMNOLENCIA && !Bateria::baja() &&
         reaccion == REACCION_NADA && !mensajes.actual && !animo.activo() &&
-        !paseo.paseando && !Merienda::escena().frutaVisible() &&
+        !Merienda::escena().frutaVisible() &&
         Merienda::escena().fase != Merienda::INDICIO &&
         !crecimiento.activo && !(celebraCargaHasta && ahora < celebraCargaHasta) &&
         gesto == GESTO_NADA && !toqueAbajoAntes;
-    const bool juegoLibreAhora = escenaLibre && Compania::plazosDe(compania.modo).juego &&
-        AudioBito::permiteAutomatico(ahora);
+    const bool juegoLibreAhora = escenaLibre && AudioBito::permiteAutomatico(ahora);
     if (juegoPendienteToque && reaccion == REACCION_NADA) {
       juegoPendienteToque = false;
       if (escenaLibre && !juego.activo()) {

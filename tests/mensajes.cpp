@@ -19,7 +19,7 @@ int main() {
   if (!BITO_FAST_TEST) {
     assert(BITO_MENSAJE_MIN_MS == 15u * 60000 && BITO_MENSAJE_MAX_MS == 30u * 60000);
     assert(BITO_MENSAJE_MS == 45000);
-    assert(BITO_CANTO_MIN_MS == 8u * 60000 && BITO_CANTO_MAX_MS == 20u * 60000);
+    assert(BITO_CANTO_MIN_MS == 6u * 60000 && BITO_CANTO_MAX_MS == 12u * 60000);
   }
   LineaMensaje linea;
   assert(linea.preparar("áéíóú ÁÉÍÓÚ"));

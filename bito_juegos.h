@@ -75,12 +75,27 @@ inline void recorrer(const Clave *c, int n, float t, float &x, float &y) {
   y = h0 * a.y + h1 * ay + h2 * b.y + h3 * by;
 }
 
+// Cada coreografía dura "base" y repite el tramo que empieza en "desde". La pose
+// al comienzo y al final de ese tramo es la misma, así la unión no se nota.
+struct Guion { uint32_t base, desde, periodo; int rondas; };
+
+inline Guion guionDe(Tipo tipo) {
+  if (tipo == MARIPOSA) return {38000, 14000, 16000, BITO_JUEGO_MARIPOSA_RONDAS};
+  if (tipo == PELOTA) return {20000, 2400, 14800, BITO_JUEGO_PELOTA_RONDAS};
+  if (tipo == BURBUJAS) return {28000, 500, 27100, BITO_JUEGO_BURBUJAS_RONDAS};
+  if (tipo == AVION) return {24000, 7400, 11400, BITO_JUEGO_AVION_RONDAS};
+  return {0, 0, 1, 0};
+}
+
 inline uint32_t duracion(Tipo tipo) {
-  if (tipo == MARIPOSA) return BITO_JUEGO_MARIPOSA_MS;
-  if (tipo == PELOTA) return BITO_JUEGO_PELOTA_MS;
-  if (tipo == BURBUJAS) return BITO_JUEGO_BURBUJAS_MS;
-  if (tipo == AVION) return BITO_JUEGO_AVION_MS;
-  return 0;
+  const Guion g = guionDe(tipo);
+  return g.base + g.periodo * uint32_t(g.rondas);
+}
+
+inline int rondaDe(const Guion &g, uint32_t dt) {
+  if (dt < g.desde) return 0;
+  const uint32_t r = (dt - g.desde) / g.periodo;
+  return r < uint32_t(g.rondas) ? int(r) : g.rondas;
 }
 
 inline bool habilitado(Tipo tipo) {
@@ -210,10 +225,13 @@ struct Estado {
       p.opaco = 1.f - suave(float(ahora - salidaDesde) / float(BITO_JUEGO_SALIDA_MS));
       p.peso *= p.opaco;
     }
-    if (tipo == MARIPOSA) mariposa(p, t);
-    else if (tipo == PELOTA) pelota(p, t);
-    else if (tipo == BURBUJAS) burbujas(p, t);
-    else if (tipo == AVION) avion(p, t);
+    const Guion g = guionDe(tipo);
+    const int ronda = rondaDe(g, ahora - desde);
+    const float e = float(ahora - desde - g.periodo * uint32_t(ronda)) / 1000.f;
+    if (tipo == MARIPOSA) mariposa(p, e, t);
+    else if (tipo == PELOTA) pelota(p, e, ronda);
+    else if (tipo == BURBUJAS) burbujas(p, e, ronda);
+    else if (tipo == AVION) avion(p, e);
     return p;
   }
 
@@ -225,8 +243,9 @@ struct Estado {
     p.miradaY = clampf((y - cuerpoY(136.f)) * 0.07f, -5.f, 5.f);
   }
 
-  // Entra por un costado, da una vuelta, se posa en la hojita opuesta y se va.
-  void mariposa(Pose &p, float t) const {
+  // Entra por un costado y se posa en la hojita opuesta. Cada ronda descansa,
+  // da una vuelta alrededor de BITO y vuelve a la hoja. "reloj" mueve las alas.
+  void mariposa(Pose &p, float t, float reloj) const {
     const float lado = espejo ? -1.f : 1.f;
     const float hx = espejo ? hojaDerX : hojaIzqX;
     const float hy = (espejo ? hojaDerY : hojaIzqY) - 7.f;
@@ -240,26 +259,34 @@ struct Estado {
       {12.f, 120.f - lado * 88.f, alto + 28.f, false},
       {14.f, hx, hy, true},
       {20.f, hx, hy, true},
-      {22.f, 120.f - lado * 78.f, fmaxf(28.f, hy - 24.f), false},
-      {24.f, 120.f - lado * 150.f, alto + 20.f, false}};
+      {21.8f, 120.f - lado * 74.f, fmaxf(28.f, hy - 20.f), false},
+      {23.6f, 120.f - lado * 96.f, cuerpoY(112.f), false},
+      {25.4f, 120.f - lado * 66.f, alto + 6.f, false},
+      {27.2f, 120.f + lado * 30.f, alto, false},
+      {28.7f, 120.f + lado * 24.f, alto + 12.f, false},
+      {30.f, hx, hy, true},
+      {34.f, hx, hy, true},
+      {36.f, 120.f - lado * 78.f, fmaxf(28.f, hy - 24.f), false},
+      {38.f, 120.f - lado * 150.f, alto + 20.f, false}};
+    constexpr int N = sizeof(c) / sizeof(c[0]);
     Objeto &m = p.o[0];
     float x0, y0;
-    recorrer(c, 10, t, m.x, m.y);
-    recorrer(c, 10, t - 0.12f, x0, y0);
-    const float posada = tramo(t, 14.f, 20.f, 0.8f);
+    recorrer(c, N, t, m.x, m.y);
+    recorrer(c, N, t - 0.12f, x0, y0);
+    const float posada = fmaxf(tramo(t, 14.f, 20.f, 0.8f), tramo(t, 30.f, 34.f, 0.8f));
     m.visible = true;
     m.giro = clampf((m.x - x0) * 0.055f, -0.5f, 0.5f) * (1.f - posada);
-    m.y += 3.f * sinf(t * 7.f) * (1.f - posada);
-    const float vuelo = 0.62f + 0.36f * sinf(t * 21.f);
-    const float calma = 0.62f + 0.34f * sinf(t * 2.6f);
+    m.y += 3.f * sinf(reloj * 7.f) * (1.f - posada);
+    const float vuelo = 0.62f + 0.36f * sinf(reloj * 21.f);
+    const float calma = 0.62f + 0.34f * sinf(reloj * 2.6f);
     m.sx = vuelo + (calma - vuelo) * posada;
     p.hojaCaida = 0.09f * posada;
-    p.feliz = tramo(t, 14.8f, 19.4f, 0.4f);
+    p.feliz = fmaxf(tramo(t, 14.8f, 19.4f, 0.4f), tramo(t, 30.8f, 33.6f, 0.4f));
     mirar(p, m.x, m.y);
   }
 
-  // Llega rodando, BITO la hace picar, la abraza un rato y la suelta.
-  void pelota(Pose &p, float t) const {
+  // Llega rodando. En cada ronda BITO la hace picar y la abraza. Al final la suelta.
+  void pelota(Pose &p, float t, int ronda) const {
     static const float alturas[] = {34, 62, 92, 68, 96, 58, 92, 44, 20, 8};
     constexpr int ARCOS = 10;
     constexpr float RUEDA = 2.4f, ABRAZO = 12.6f, SUELTA = 17.2f, FIN = 20.f;
@@ -273,6 +300,7 @@ struct Estado {
     if (t < RUEDA) {
       const float u = 1.f - t / RUEDA;
       o.x = lugar + (264.f - lugar) * u * u;
+      p.brazoDer = 0.8f * tramo(t, RUEDA - 0.04f, RUEDA + 0.1f, 0.3f);
     } else {
       for (int i = 0; i < ARCOS; ++i) {
         const float vuelo = 0.135f * sqrtf(alturas[i]);
@@ -282,40 +310,42 @@ struct Estado {
         if (t >= inicio && t < inicio + vuelo) {
           const float u = (t - inicio) / vuelo;
           h = 4.f * alturas[i] * u * (1.f - u);
-          const float vecina = u < 0.5f ? (i ? alturas[i - 1] : 0.f) : (i + 1 < ARCOS ? alturas[i + 1] : 0.f);
-          aplasta = 0.2f * clampf(1.f - h / 9.f, 0.f, 1.f) * sqrtf(fmaxf(alturas[i], vecina) / 96.f);
+          const float vecina = u < 0.5f ? (i ? alturas[i - 1] : -alturas[0]) : (i + 1 < ARCOS ? alturas[i + 1] : 0.f);
+          aplasta = 0.2f * clampf(1.f - h / 9.f, 0.f, 1.f) * sqrtf(vecina < 0.f ? 0.f : fmaxf(alturas[i], vecina) / 96.f);
           o.x += 3.f * sinf(float(M_PI) * u) * (i & 1 ? 1.f : -1.f);
         }
         inicio += vuelo;
       }
       if (t >= inicio) {
         // Balanceo corto mientras la sostiene. Después acelera hasta salir.
-        o.x += (cerca - lugar) * suave((t - inicio) / 0.8f);
+        o.x += (cerca - lugar) * suave((t - inicio) / 0.8f) *
+               (1.f - suave((t - SUELTA + 1.f) / 0.9f));
         o.x += 2.f * sinf((t - ABRAZO) * 2.4f) * tramo(t, ABRAZO + 0.8f, SUELTA - 0.8f, 0.8f);
         if (t > SUELTA) {
           const float u = clampf((t - SUELTA) / (FIN - 0.3f - SUELTA), 0.f, 1.f);
-          o.x += (264.f - cerca) * u * u;
+          o.x += (264.f - lugar) * u * u;
         }
       }
     }
     o.sy = 1.f - aplasta;
     o.sx = 1.f + aplasta * 0.6f;
     o.y = PELOTA_SUELO - h + PELOTA_R * (1.f - o.sy);
-    o.giro = (o.x - 264.f) / PELOTA_R + 2.1f * clampf(t - RUEDA, 0.f, inicio - RUEDA);
+    o.giro = (o.x - 264.f) / PELOTA_R + 2.1f * (clampf(t - RUEDA, 0.f, inicio - RUEDA) + float(ronda) * (inicio - RUEDA));
     p.altura = h;
-    p.brazoDer = fmaxf(p.brazoDer, 0.35f * tramo(t, ABRAZO, SUELTA, 0.5f));
-    p.feliz = tramo(t, ABRAZO + 0.4f, SUELTA - 0.4f, 0.4f);
+    p.brazoDer = fmaxf(p.brazoDer, 0.35f * tramo(t, ABRAZO, SUELTA - 0.8f, 0.5f));
+    p.brazoDer = fmaxf(p.brazoDer, 0.8f * tramo(t, SUELTA - 0.04f, SUELTA + 0.1f, 0.3f));
+    p.feliz = tramo(t, ABRAZO + 0.4f, SUELTA - 0.9f, 0.4f);
     mirar(p, o.x, o.y);
   }
 
   // Tres soplidos. Cada burbuja crece en la boca, sube y se deshace en gotitas.
-  void burbujas(Pose &p, float t) const {
+  void burbujas(Pose &p, float t, int ronda) const {
     struct Soplo { float nace, vive, r, lado, techo; };
     static const Soplo s[BURBUJAS_MAX] = {
       {1.0f, 6.0f, 9, 1, 74}, {1.9f, 6.8f, 13, 1, 52}, {2.7f, 5.4f, 7, 1, 98},
       {9.6f, 6.6f, 12, -1, 58}, {10.5f, 5.8f, 8, -1, 88}, {11.3f, 7.0f, 15, -1, 78},
       {18.6f, 7.2f, 22, 1, 56}};
-    const float bocaY = cuerpoY(170.f), dir = espejo ? -1.f : 1.f;
+    const float bocaY = cuerpoY(170.f), dir = espejo != bool(ronda & 1) ? -1.f : 1.f;
     float mayor = 0.f;
     for (int i = 0; i < BURBUJAS_MAX; ++i) {
       const float u = t - s[i].nace;

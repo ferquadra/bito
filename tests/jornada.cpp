@@ -20,16 +20,16 @@ int main() {
     comida.azar = [](uint32_t a, uint32_t) { return a; };
     comida.reiniciar(0, 0, 0);
     cia.entrarVigilia(0, 0, [](uint32_t a, uint32_t) { return a; });
-    cia.contacto(0, 0, [](uint32_t a, uint32_t) { return a; });
+    cia.contacto(0);
 
     uint64_t actividad = 0;
     uint32_t ahora = 0;
     int canciones = 0, trinos = 0, pedidos = 0, ofertas = 0, frases = 0;
-    int hastaCancion = 3 + int(semilla0 % 3);
+    int hastaCancion = BITO_CANCION_CADA_MIN + int(semilla0 % 2);
     uint32_t ultimoPedido = 0;
     const uint32_t paso = 1000;
     const uint32_t dia = 14u * 3600u * 1000u;
-    uint32_t proximoCanto = secuencia(semilla, BITO_CANTO_SOCIAL_MIN_MS, BITO_CANTO_SOCIAL_MAX_MS);
+    uint32_t proximoCanto = secuencia(semilla, BITO_CANTO_MIN_MS, BITO_CANTO_MAX_MS);
     uint32_t ultimoCanto = 0;
 
     while (ahora < dia) {
@@ -37,8 +37,8 @@ int main() {
       actividad += paso;
       // Contactos breves cada 25 min, de 40 s, para mezclar modos.
       const bool contacto = (ahora / 1000) % 1500 < 40;
-      if (contacto) cia.contacto(actividad, ahora, [](uint32_t a, uint32_t) { return a; });
-      cia.actualizar(actividad, ahora, [](uint32_t a, uint32_t) { return a; });
+      if (contacto) cia.contacto(actividad);
+      cia.actualizar(actividad);
       comida.actualizar(ahora, actividad, Vida::JUVENTUD, true);
       if (comida.fase == Merienda::CRECE && comida.desde == ahora) ++ofertas;
       if (comida.pideFrase(actividad, Vida::JUVENTUD) && frases == 0 &&
@@ -46,15 +46,14 @@ int main() {
         comida.marcarFrase();
         ++frases;
       }
-      const Compania::Plazos p = Compania::plazosDe(cia.modo);
       if (ahora - ultimoCanto >= proximoCanto) {
         ++trinos;
-        if (p.cancion && --hastaCancion == 0) {
+        if (--hastaCancion == 0) {
           ++canciones;
-          hastaCancion = 3 + int((semilla0 + ahora) % 3);
+          hastaCancion = BITO_CANCION_CADA_MIN + int((semilla0 + ahora / 1000) % 2);
         }
         ultimoCanto = ahora;
-        proximoCanto = secuencia(semilla, p.cantoMin, p.cantoMax);
+        proximoCanto = secuencia(semilla, BITO_CANTO_MIN_MS, BITO_CANTO_MAX_MS);
       }
       if (cia.puedePedido(ahora)) {
         assert(ahora - ultimoPedido >= BITO_AFECTO_MS);

@@ -2,7 +2,7 @@
 
 #include <stdint.h>
 
-// BITO 1.8.1 · configuración para uso normal.
+// BITO 1.8.2 · configuración para uso normal.
 // Ajustar acá después de mirar la pantalla real.
 
 constexpr int BITO_CENTER_X = 120;
@@ -87,18 +87,20 @@ constexpr int BITO_PA_CTRL = 15;
 constexpr uint32_t BITO_SILENCIO_MS = BITO_FAST_TEST ? 2500 : 20000;
 
 // 1.8 · plazos por modo. Social conserva la compañía cercana; independiente y
-// tranquilo alargan los llamados. Los valores de ensayo quedan cortos.
+// tranquilo alargan los carteles. Los valores de ensayo quedan cortos.
 constexpr uint32_t BITO_MODO_SOCIAL_MS = BITO_FAST_TEST ? 10000 : 10UL * 60000;
 constexpr uint32_t BITO_MODO_TRANQUILO_MS = BITO_FAST_TEST ? 30000 : 30UL * 60000;
 constexpr uint32_t BITO_AFECTO_MS = BITO_FAST_TEST ? 20000 : 120UL * 60000;
 constexpr uint32_t BITO_CANAL_MINIMO_MS = BITO_FAST_TEST ? 2000 : 60000;
 
-constexpr uint32_t BITO_CANTO_SOCIAL_MIN_MS = BITO_FAST_TEST ? 15000 : 8UL * 60000;
-constexpr uint32_t BITO_CANTO_SOCIAL_MAX_MS = BITO_FAST_TEST ? 30000 : 20UL * 60000;
-constexpr uint32_t BITO_CANTO_INDEP_MIN_MS = BITO_FAST_TEST ? 18000 : 15UL * 60000;
-constexpr uint32_t BITO_CANTO_INDEP_MAX_MS = BITO_FAST_TEST ? 35000 : 25UL * 60000;
-constexpr uint32_t BITO_CANTO_TRANQ_MIN_MS = BITO_FAST_TEST ? 22000 : 35UL * 60000;
-constexpr uint32_t BITO_CANTO_TRANQ_MAX_MS = BITO_FAST_TEST ? 40000 : 60UL * 60000;
+// El canto tiene ritmo propio: no depende de los mimos ni del modo.
+constexpr uint32_t BITO_CANTO_MIN_MS = BITO_FAST_TEST ? 15000 : 6UL * 60000;
+constexpr uint32_t BITO_CANTO_MAX_MS = BITO_FAST_TEST ? 30000 : 12UL * 60000;
+// Una canción cada tantos cantos.
+constexpr int BITO_CANCION_CADA_MIN = 2;
+constexpr int BITO_CANCION_CADA_MAX = 3;
+// Frases de cada canción durante la niñez. Después suena entera.
+constexpr int BITO_CANCION_FRASES_NINEZ = 4;
 
 constexpr uint32_t BITO_MENSAJE_SOCIAL_MIN_MS = BITO_FAST_TEST ? 8000 : 15UL * 60000;
 constexpr uint32_t BITO_MENSAJE_SOCIAL_MAX_MS = BITO_FAST_TEST ? 18000 : 30UL * 60000;
@@ -109,21 +111,17 @@ constexpr uint32_t BITO_MENSAJE_TRANQ_MAX_MS = BITO_FAST_TEST ? 24000 : 75UL * 6
 constexpr uint32_t BITO_MENSAJE_MS = BITO_FAST_TEST ? 5000 : 45000;
 
 // Compatibilidad con pruebas que aún nombran el intervalo social.
-constexpr uint32_t BITO_CANTO_MIN_MS = BITO_CANTO_SOCIAL_MIN_MS;
-constexpr uint32_t BITO_CANTO_MAX_MS = BITO_CANTO_SOCIAL_MAX_MS;
 constexpr uint32_t BITO_MENSAJE_MIN_MS = BITO_MENSAJE_SOCIAL_MIN_MS;
 constexpr uint32_t BITO_MENSAJE_MAX_MS = BITO_MENSAJE_SOCIAL_MAX_MS;
 
-constexpr uint32_t BITO_JUEGO_INDEP_MIN_MS = BITO_FAST_TEST ? 8000 : 5UL * 60000;
-constexpr uint32_t BITO_JUEGO_INDEP_MAX_MS = BITO_FAST_TEST ? 14000 : 9UL * 60000;
-constexpr uint32_t BITO_JUEGO_TRANQ_MIN_MS = BITO_FAST_TEST ? 12000 : 12UL * 60000;
-constexpr uint32_t BITO_JUEGO_TRANQ_MAX_MS = BITO_FAST_TEST ? 20000 : 20UL * 60000;
-// Duración completa de cada escena. Las coreografías de bito_juegos.h usan
-// estos tiempos: cambiarlos exige ajustar también sus claves.
-constexpr uint32_t BITO_JUEGO_MARIPOSA_MS = 24000;
-constexpr uint32_t BITO_JUEGO_PELOTA_MS = 20000;
-constexpr uint32_t BITO_JUEGO_BURBUJAS_MS = 28000;
-constexpr uint32_t BITO_JUEGO_AVION_MS = 24000;
+// Pausa entre juegos, igual en todos los modos.
+constexpr uint32_t BITO_JUEGO_MIN_MS = BITO_FAST_TEST ? 8000 : 5UL * 60000;
+constexpr uint32_t BITO_JUEGO_MAX_MS = BITO_FAST_TEST ? 14000 : 9UL * 60000;
+// Rondas extra de cada juego. Alargan la escena sin tocar su coreografía.
+constexpr int BITO_JUEGO_MARIPOSA_RONDAS = 2;  // 70 s
+constexpr int BITO_JUEGO_PELOTA_RONDAS = 3;    // 64 s
+constexpr int BITO_JUEGO_BURBUJAS_RONDAS = 1;  // 55 s
+constexpr int BITO_JUEGO_AVION_RONDAS = 4;     // 70 s
 constexpr uint32_t BITO_JUEGO_SALIDA_MS = 250;
 constexpr uint32_t BITO_JUEGO_TOQUE_UNO_DE = 5;
 

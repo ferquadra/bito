@@ -20,14 +20,14 @@ int main() {
   e.entrarVigilia(0, 1000, fijo);
   assert(e.modo == INDEPENDIENTE);
   assert(!e.puedePedido(1000));
-  e.contacto(1000, 2000, fijo);
+  e.contacto(1000);
   assert(e.modo == SOCIAL);
-  e.actualizar(1000 + BITO_MODO_SOCIAL_MS, 3000, fijo);
+  e.actualizar(1000 + BITO_MODO_SOCIAL_MS);
   assert(e.modo == INDEPENDIENTE);
-  e.actualizar(1000 + BITO_MODO_TRANQUILO_MS, 4000, fijo);
+  e.actualizar(1000 + BITO_MODO_TRANQUILO_MS);
   assert(e.modo == TRANQUILO);
 
-  e.contacto(1000 + BITO_MODO_TRANQUILO_MS, 5000, fijo);
+  e.contacto(1000 + BITO_MODO_TRANQUILO_MS);
   assert(e.modo == SOCIAL);
   e.anotarPedido(5000);
   assert(!e.puedePedido(5000 + BITO_AFECTO_MS - 1));
@@ -47,25 +47,27 @@ int main() {
   // Un mimo antes de dormir no deja el modo social para la mañana siguiente.
   Estado noche;
   noche.entrarVigilia(0, 0, fijo);
-  noche.contacto(1000, 1000, fijo);
+  noche.contacto(1000);
   noche.salirVigilia();
   noche.entrarVigilia(2000, 36000000, fijo);
   assert(noche.modo == INDEPENDIENTE);
 
-  // Volver a social acorta la espera larga del canto.
-  Estado vuelta;
-  vuelta.entrarVigilia(0, 0, fijo);
-  vuelta.actualizar(BITO_MODO_TRANQUILO_MS, 1000, fijo);
-  vuelta.anotarCanto(1000, [](uint32_t, uint32_t maximo) { return maximo; });
-  assert(vuelta.esperaCanto == BITO_CANTO_TRANQ_MAX_MS);
-  vuelta.contacto(BITO_MODO_TRANQUILO_MS + 1000, 2000, fijo);
-  assert(vuelta.esperaCanto == BITO_CANTO_SOCIAL_MAX_MS);
+  // El canto sigue su ritmo: ni los mimos ni el modo cambian su espera.
+  Estado canto;
+  canto.entrarVigilia(0, 0, fijo);
+  canto.anotarCanto(1000, [](uint32_t, uint32_t maximo) { return maximo; });
+  canto.contacto(2000);
+  assert(canto.ultimoCanto == 1000 && canto.esperaCanto == BITO_CANTO_MAX_MS);
+  canto.actualizar(2000 + BITO_MODO_TRANQUILO_MS);
+  assert(canto.modo == TRANQUILO);
+  assert(canto.ultimoCanto == 1000 && canto.esperaCanto == BITO_CANTO_MAX_MS);
 
   const Plazos social = plazosDe(SOCIAL);
   const Plazos quieto = plazosDe(TRANQUILO);
-  assert(social.cancion && social.pedido && !social.juego);
-  assert(!quieto.cancion && !quieto.pedido && quieto.juego);
-  assert(quieto.cantoMin > social.cantoMin);
+  assert(social.pedido);
+  assert(!plazosDe(INDEPENDIENTE).pedido);
+  assert(!quieto.pedido);
+  assert(quieto.cartelMin > social.cartelMin);
 
   std::puts("COMPANIA_OK");
 }

@@ -8,8 +8,8 @@ namespace Compania {
 enum Modo : uint8_t { SOCIAL, INDEPENDIENTE, TRANQUILO };
 
 struct Plazos {
-  uint32_t cantoMin, cantoMax, cartelMin, cartelMax;
-  bool pedido, cancion, juego, trinoPaseo;
+  uint32_t cartelMin, cartelMax;
+  bool pedido;
 };
 
 inline uint64_t despiertoSinContacto(uint64_t actividad, uint64_t marca) {
@@ -26,27 +26,10 @@ inline Modo modoDe(uint64_t sinContacto, bool huboContacto) {
 }
 
 inline Plazos plazosDe(Modo modo) {
-  if (modo == SOCIAL)
-    return {BITO_CANTO_SOCIAL_MIN_MS, BITO_CANTO_SOCIAL_MAX_MS,
-            BITO_MENSAJE_SOCIAL_MIN_MS, BITO_MENSAJE_SOCIAL_MAX_MS,
-            true, true, false, true};
+  if (modo == SOCIAL) return {BITO_MENSAJE_SOCIAL_MIN_MS, BITO_MENSAJE_SOCIAL_MAX_MS, true};
   if (modo == INDEPENDIENTE)
-    return {BITO_CANTO_INDEP_MIN_MS, BITO_CANTO_INDEP_MAX_MS,
-            BITO_MENSAJE_INDEP_MIN_MS, BITO_MENSAJE_INDEP_MAX_MS,
-            false, false, true, false};
-  return {BITO_CANTO_TRANQ_MIN_MS, BITO_CANTO_TRANQ_MAX_MS,
-          BITO_MENSAJE_TRANQ_MIN_MS, BITO_MENSAJE_TRANQ_MAX_MS,
-          false, false, true, false};
-}
-
-inline void juegoEspera(Modo modo, uint32_t &minimo, uint32_t &maximo) {
-  if (modo == TRANQUILO) {
-    minimo = BITO_JUEGO_TRANQ_MIN_MS;
-    maximo = BITO_JUEGO_TRANQ_MAX_MS;
-  } else {
-    minimo = BITO_JUEGO_INDEP_MIN_MS;
-    maximo = BITO_JUEGO_INDEP_MAX_MS;
-  }
+    return {BITO_MENSAJE_INDEP_MIN_MS, BITO_MENSAJE_INDEP_MAX_MS, false};
+  return {BITO_MENSAJE_TRANQ_MIN_MS, BITO_MENSAJE_TRANQ_MAX_MS, false};
 }
 
 // Al pasar a un modo más activo, acortar un plazo largo una sola vez y dejar
@@ -89,9 +72,7 @@ struct Estado {
     marcaVigilia = actividad;
     if (!huboContacto) marcaContacto = actividad;
     modo = modoDe(sinContacto(actividad), huboContacto);
-    const Plazos p = plazosDe(modo);
-    ultimoCanto = ahora;
-    esperaCanto = azar ? azar(p.cantoMin, p.cantoMax) : p.cantoMin;
+    anotarCanto(ahora, azar);
     if (!ultimoPedido) {
       ultimoPedido = ahora;
       pedidoBloqueado = true;
@@ -101,27 +82,15 @@ struct Estado {
   // Un mimo de la noche anterior no cuenta al despertar.
   void salirVigilia() { enVigilia = huboContacto = false; }
 
-  void contacto(uint64_t actividad, uint32_t ahora, uint32_t (*azar)(uint32_t, uint32_t)) {
-    const Modo previo = modo;
+  // El contacto y el modo no tocan el canto ni los juegos.
+  void contacto(uint64_t actividad) {
     huboContacto = true;
     marcaContacto = actividad;
     modo = SOCIAL;
-    if (previo != SOCIAL) {
-      const Plazos p = plazosDe(SOCIAL);
-      esperaCanto = ajustarPlazo(ahora, ultimoCanto, esperaCanto, p.cantoMin, p.cantoMax,
-                                 true, azar);
-    }
   }
 
-  Modo actualizar(uint64_t actividad, uint32_t ahora, uint32_t (*azar)(uint32_t, uint32_t)) {
-    if (!enVigilia) return modo;
-    const Modo nuevo = modoDe(sinContacto(actividad), huboContacto);
-    if (nuevo == modo) return modo;
-    const bool masActivo = nuevo < modo;
-    const Plazos p = plazosDe(nuevo);
-    esperaCanto = ajustarPlazo(ahora, ultimoCanto, esperaCanto, p.cantoMin, p.cantoMax,
-                               masActivo, azar);
-    modo = nuevo;
+  Modo actualizar(uint64_t actividad) {
+    if (enVigilia) modo = modoDe(sinContacto(actividad), huboContacto);
     return modo;
   }
 
@@ -136,9 +105,8 @@ struct Estado {
   }
 
   void anotarCanto(uint32_t ahora, uint32_t (*azar)(uint32_t, uint32_t)) {
-    const Plazos p = plazosDe(modo);
     ultimoCanto = ahora;
-    esperaCanto = azar ? azar(p.cantoMin, p.cantoMax) : p.cantoMin;
+    esperaCanto = azar ? azar(BITO_CANTO_MIN_MS, BITO_CANTO_MAX_MS) : BITO_CANTO_MIN_MS;
   }
 
   bool venceCanto(uint32_t ahora) const { return ahora - ultimoCanto >= esperaCanto; }

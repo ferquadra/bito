@@ -79,7 +79,7 @@ void tareaAudio(void *) {
     if (esTema(tipo)) {
       const auto &tema = Partituras::libro().temas[tipo - TEMA_1];
       const bool fragmento = Partituras::fragmentoPedido();
-      const int frasesNinez = (!fragmento && Vida::estado().etapa < Vida::JUVENTUD) ? 2 : 0;
+      const int frasesNinez = (!fragmento && Vida::estado().etapa < Vida::JUVENTUD) ? BITO_CANCION_FRASES_NINEZ : 0;
       const int edadPct = Vida::estado().etapa == Vida::VEJEZ ? 112 : 100;
       Partituras::interpretarVariante(tema, melodia, 0, fragmento, Partituras::variantePedida(),
                                       perfil.temas[tipo - TEMA_1], edadPct, frasesNinez);

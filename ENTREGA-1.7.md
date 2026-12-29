@@ -70,7 +70,9 @@ La estimación de pared pide unos 22 mV de subida en 20 s y no toma como carga e
 
 Fer pidió conservar a BITO si se apaga del todo o se agota la batería, y dejar el huevo nuevo solo para un comando con la Mac. Un encendido sin RAM retenida recupera la última ficha válida de NVS. El tiempo apagado no suma edad. La hora se pierde y se pide de nuevo. La ficha sigue guardándose cada 15 minutos, al cambiar de etapa y antes de `~R~`. Un corte brusco puede perder hasta ese tramo.
 
-Por USB a 115200, `~N~` crea otro individuo, siembra NVS y reinicia. Recuerdos, merienda y partituras del identificador anterior no se heredan. `~R~` sigue reiniciando al mismo. Compilado, todavía sin cargar. La vida de placa sigue siendo `cc122ccf63ce64ea` hasta la próxima carga.
+Por USB a 115200, `~N~` crea otro individuo, siembra NVS y reinicia. Recuerdos, merienda y partituras del identificador anterior no se heredan. `~R~` sigue reiniciando al mismo.
+
+Fer pidió copiar la vida y cargar. Respaldo en `~/ESP32/BITO-vida-20261229/`: `nvs.bin` SHA-256 `3cf8b2c81492215421bb091b11a60c21c38126ed61bfe8f0d6868890e6374dc2`, ficha, serie y `vida.json`. Antes de cargar: `vida=cc122ccf63ce64ea`, `rev=106`, `cuidados=305`, `comidas=13`, `paseos=34`. Tras cargar y un `~R~` para recuperar el táctil: misma vida, `rev=107`, `touch=1`, reloj pendiente.
 
 Pasaron los ejecutables locales, en uso normal y en ensayo.
 

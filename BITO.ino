@@ -35,6 +35,9 @@
 #include "bito_juegos.h"
 #include "bito_objetos.h"
 
+// Arduino declara todas las funciones antes de la primera. Dos reciben Lienzo.
+class Lienzo;
+
 constexpr int CLK_LCD = 1, MOSI_LCD = 2, DC_LCD = 3, RST_LCD = 4;
 constexpr int LUZ = 6, CS_LCD = 11, CS_SD = 17;
 constexpr int BOTON_MAS = 18, BOTON_MENOS = 9;

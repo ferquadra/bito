@@ -1,6 +1,6 @@
 # BITO 1.8.1 · Juegos redibujados y correcciones
 
-Fer pidió corregir las fallas de los juegos de la 1.8, mejorar su dibujo y duplicar su duración. **No está cargada ni compilada para la placa**: en esta entrega no hubo acceso al core ESP32.
+Fer pidió corregir las fallas de los juegos de la 1.8, mejorar su dibujo y duplicar su duración. **No está cargada.** Falta una compilación correcta para la placa.
 
 ## Juegos
 
@@ -31,6 +31,7 @@ Los gestos espontáneos, carteles y cantos automáticos esperan a que termine el
 
 ## Pruebas
 
+- La primera compilación para la placa falló: los prototipos automáticos de Arduino usaban `Lienzo` antes de declararla. Se agregó la declaración anticipada. Falta repetir la compilación con `arduino-cli`.
 - Pasaron los veinte ejecutables locales, en uso normal y en ensayo. `tests/jornada.cpp` fallaba en ensayo por un error del propio test.
 - El sketch completo compiló en la PC con el hardware simulado. Seis horas de `loop()` simuladas: todos los juegos terminaron enteros.
 - Lienzo completo y franjas dan la misma imagen en los cuatro juegos, en niñez y juventud.

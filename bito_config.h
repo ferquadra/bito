@@ -2,7 +2,7 @@
 
 #include <stdint.h>
 
-// BITO 1.8.2 · configuración para uso normal.
+// BITO 1.8.3 · configuración para uso normal.
 // Ajustar acá después de mirar la pantalla real.
 
 constexpr int BITO_CENTER_X = 120;

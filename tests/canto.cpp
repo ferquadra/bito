@@ -15,7 +15,7 @@ int main() {
         continue;
       }
       if (tipo == AVISO_MACETA) {
-        assert(m.cantidad == 3);
+        assert(m.cantidad == 5);
         int anterior = 0;
         for (int j = 0; j < m.cantidad; ++j) {
           const int tono = (m.notas[j].inicioHz + m.notas[j].finHz) / 2;

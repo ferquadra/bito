@@ -193,4 +193,29 @@ int main() {
   int total = 0;
   for (int i = 0; i < vieja.cantidad; ++i) total += vieja.notas[i].duracionMs + vieja.notas[i].pausaMs;
   assert(total == 15000);
+
+  // En la niñez las ocho variantes de cada tema se distinguen entre sí, terminan
+  // en la última frase que se canta y conservan el comienzo del tema.
+  for (uint64_t id = 1; id <= 400; ++id) {
+    Libro libro;
+    componerLibro(libro, id * 7919);
+    const Vida::Rasgos rasgos = Vida::generarV1(libro.id);
+    const uint64_t *semillas = rasgos.temas;
+    for (int tema = 0; tema < TEMAS; ++tema) {
+      Melodia v[VARIANTES + 1];
+      for (int i = 1; i <= VARIANTES; ++i) {
+        interpretarVariante(libro.temas[tema], v[i], 0, false, i, semillas[tema], 100,
+                            BITO_CANCION_FRASES_NINEZ);
+        assert(v[i].cantidad >= 8 && v[i].notas[0].inicioHz == v[1].notas[0].inicioHz - (i == 4 ? 10 : 0));
+        for (int j = 1; j < i; ++j) {
+          bool igual = v[i].cantidad == v[j].cantidad;
+          for (int k = 0; igual && k < v[i].cantidad; ++k)
+            igual = v[i].notas[k].inicioHz == v[j].notas[k].inicioHz &&
+                    v[i].notas[k].duracionMs == v[j].notas[k].duracionMs &&
+                    v[i].notas[k].pausaMs == v[j].notas[k].pausaMs;
+          assert(!igual);
+        }
+      }
+    }
+  }
 }

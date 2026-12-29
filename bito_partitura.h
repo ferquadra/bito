@@ -427,11 +427,20 @@ inline bool piezaOido(int paso, uint32_t mezcla, int &tema, int &variante, bool 
   return true;
 }
 
+// Deja solo las primeras frases. Así el cierre que adorna cada variante es el
+// que se escucha, y no uno que la niñez nunca llega a cantar.
+inline void recortar(Tema &t, int frases) {
+  if (frases <= 0 || frases >= t.frases) return;
+  t.cantidad = uint8_t(finFrase(t, frases));
+  t.frases = uint8_t(frases);
+}
+
 inline void interpretarVariante(const Tema &base, Melodia &m, int tonica, bool fragmento,
                                 int variante, uint64_t semilla, int edadPct = 100,
                                 int frasesMax = 0) {
-  Tema t;
-  varianteLista(base, t, variante, semilla);
+  Tema corta = base, t;
+  if (!fragmento) recortar(corta, frasesMax);
+  varianteLista(corta, t, variante, semilla);
   const int tempo = variante == 8 ? 92 + int(semilla % 17) : 100;
   const int curva = variante == 4 ? 10 : 0;
   const int fuerza = variante == 2 ? 82 : 100;

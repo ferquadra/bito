@@ -45,10 +45,11 @@ struct Melodia {
       return;
     }
     if (tipo == AVISO_MACETA) {
-      const int hz[] = {330, 440, 554};
-      cantidad = 3;
+      // Trino corto que trepa, distinto del que anuncia un juego.
+      const int hz[] = {659, 784, 880, 1047, 1319};
+      cantidad = 5;
       for (int i = 0; i < cantidad; ++i)
-        notas[i] = {hz[i] - 8, hz[i] + 10, 140, 70, 5200};
+        notas[i] = {hz[i] - 16, hz[i] + 26, i == 4 ? 150 : 65, 24, 8200};
       return;
     }
     if (tipo == PRIMER_MOTIVO) {

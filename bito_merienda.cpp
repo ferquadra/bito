@@ -64,7 +64,6 @@ void iniciar(uint64_t id, bool puedeEscribir, uint64_t actividad, uint8_t etapa)
   } else if (hay && actual.hambre(actividad) >= OFERTA_MS) {
     // Partida migrada con hambre: la primera oferta queda silenciosa.
     actual.ofertaConsumida = true;
-    actual.migradaHambre = true;
     actual.avisoCambio = true;
   }
   if (etapa != Vida::HUEVO && actual.hambre(actividad) >= HAMBRE_MS) {

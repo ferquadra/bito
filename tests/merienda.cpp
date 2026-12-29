@@ -1,6 +1,7 @@
 // c++ -std=c++11 tests/merienda.cpp -o build/test_merienda && build/test_merienda
 #include <cassert>
 #include <cstdio>
+#include <initializer_list>
 #include "../bito_merienda.h"
 
 static uint32_t fijo(uint32_t minimo, uint32_t) { return minimo; }
@@ -26,10 +27,19 @@ int main() {
   e.actualizar(2000 + Merienda::INDICIO_DUR_MS + Merienda::CALMA_INDICIO_MIN_MS + 20,
                Merienda::OFERTA_MS, vivo, true);
   assert(e.fase == Merienda::CRECE);
-  assert(e.tonoOferta);
   assert(e.ofertaConsumida);
-  assert(e.inclina[0] == 0);
+  assert(e.especie < Merienda::ESPECIES);
+  const uint8_t primera = e.especie;
+  assert(Merienda::CRECE_MS == (BITO_FAST_TEST ? 4000u : 180000u));
   const uint32_t creceDesde = e.desde;
+  float crecido = 0.f;
+  for (uint32_t dt = 0; dt < Merienda::CRECE_MS; dt += 40) {
+    const float ahora = e.crecimiento(creceDesde + dt);
+    assert(ahora >= crecido && ahora - crecido < 0.02f);
+    crecido = ahora;
+    assert(!e.enFruta(200, 140, creceDesde + dt));
+  }
+  assert(crecido > 0.98f);
   e.actualizar(creceDesde + Merienda::CRECE_MS, Merienda::OFERTA_MS + Merienda::CRECE_MS, vivo, true);
   assert(e.fase == Merienda::ESPERA);
   assert(Merienda::ESPERA_MS >= (BITO_FAST_TEST ? 10000u : 10u * 60000u));
@@ -50,7 +60,7 @@ int main() {
   e.proximo = 0;
   e.actualizar(e.desde + 1, Merienda::OFERTA_MS + 600000, vivo, true);
   assert(e.fase == Merienda::CRECE);
-  assert(!e.tonoOferta);
+  assert(e.especie < Merienda::ESPECIES && e.especie != primera);
   e.actualizar(e.desde + Merienda::CRECE_MS, Merienda::OFERTA_MS + 600000 + Merienda::CRECE_MS, vivo, true);
   assert(e.empezarComida(e.desde + 20));
   e.actualizar(e.desde + Merienda::ACERCAR_MS + 1500, Merienda::OFERTA_MS + 603000, vivo, true);
@@ -77,13 +87,31 @@ int main() {
   tarde.marcarFrase();
   assert(!tarde.pideFrase(Merienda::HAMBRE_MS, vivo));
   assert(tarde.fase == Merienda::CRECE);
-  assert(tarde.inclina[0] == 0);
 
   Merienda::Escena antes;
   antes.azar = fijo;
   antes.reiniciar(0, 0, 0);
   antes.actualizar(10, Merienda::OFERTA_MS - 1, vivo, true);
   assert(antes.fase != Merienda::CRECE);
+
+  // Todas las plantas tienen la fruta dentro de la pantalla y de su zona de toque.
+  Merienda::Escena siembra;
+  bool vistas[Merienda::ESPECIES] = {};
+  uint8_t previa = Merienda::NINGUNA;
+  for (int i = 0; i < 200; ++i) {
+    siembra.sembrar();
+    assert(siembra.especie < Merienda::ESPECIES && siembra.especie != previa);
+    previa = siembra.especie;
+    vistas[previa] = true;
+    siembra.fase = Merienda::ESPERA;
+    siembra.desde = 0;
+    int x, y, radio;
+    siembra.fruta(10, x, y, radio);
+    assert(x - radio > 160 && x + radio < 240 && y - radio > 40 && y + radio < Merienda::MACETA_Y);
+    for (int dx : {-14, 0, 14, 40}) assert(siembra.enFruta(x + dx, y, 10));
+    assert(!siembra.enFruta(96, y, 10));
+  }
+  for (bool vista : vistas) assert(vista);
 
   Merienda::Apetito a = {7, 1000, 2, 0};
   a.crc = a.comprobar();

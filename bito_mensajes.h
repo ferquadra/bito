@@ -31,7 +31,7 @@ constexpr Frase FRASES[] = {
   {"Tengo hambrita", ESPONTANEA, SOLO_HAMBRE, GENERAL, AVISO},
   {"Fuimos de paseo", ESPONTANEA, SOLO_PASEO},
   {"Canté una canción", ESPONTANEA, SOLO_CANCION},
-  {"Qué rica frutilla", ESPONTANEA, SOLO_MERIENDA},
+  {"¡Qué rica fruta!", ESPONTANEA, SOLO_MERIENDA},
   {"¡Hola!", ESPONTANEA, CUALQUIERA, SALUDO},
   {"¡Mimos!", AFECTIVA, CUALQUIERA, PRIMERAS, PEDIDO},
   {"¡Upa!", AFECTIVA, CUALQUIERA, PRIMERAS, PEDIDO},

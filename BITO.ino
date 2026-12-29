@@ -1,4 +1,4 @@
-// BITO 1.8.2 · mascota virtual | Waveshare ESP32-C6-Touch-LCD-1.54
+// BITO 1.8.3 · mascota virtual | Waveshare ESP32-C6-Touch-LCD-1.54
 // Vida autónoma, interacción táctil, mensajes y canto local.
 // Hall permanece intacto en ~/ESP32/Hall/. Sin red, captura ni microSD.
 
@@ -34,6 +34,7 @@
 #include "bito_compania.h"
 #include "bito_juegos.h"
 #include "bito_objetos.h"
+#include "bito_plantas.h"
 
 // Arduino declara todas las funciones antes de la primera. Dos reciben Lienzo.
 class Lienzo;
@@ -53,6 +54,8 @@ Vida::Secuencia nacimiento;
 Vida::Crecimiento crecimiento;
 uint64_t ultimoMimo = 0;
 bool frutaBloqueada = false;
+float corrimiento = 0.f;
+PuntoToque inicioPantalla{};
 Paseo::Estado paseo;
 Cinta::Vista cinta;
 uint32_t celebraCargaHasta = 0;
@@ -118,11 +121,12 @@ class Lienzo : public GFXcanvas16 {
  public:
   int16_t origenY;
   int escala = 100;
+  int corre = 0;  // BITO se aparta para dejarle lugar a la planta
   Lienzo(uint16_t w, uint16_t h) : GFXcanvas16(w, h), origenY(0) {}
 
   // Escalar solo al personaje, con los pies en el mismo suelo. El cartel,
   // el reloj y el cascarón mantienen la resolución original.
-  int16_t px(int x) const { return escala == 100 ? x : BITO_CENTER_X + (x - BITO_CENTER_X) * escala / 100; }
+  int16_t px(int x) const { return corre + (escala == 100 ? x : BITO_CENTER_X + (x - BITO_CENTER_X) * escala / 100); }
   int16_t py(int y) const { return escala == 100 ? y : BITO_SOMBRA_Y + (y - BITO_SOMBRA_Y) * escala / 100; }
   void drawPixel(int16_t x, int16_t y, uint16_t color) override {
     GFXcanvas16::drawPixel(px(x), py(y) - origenY, color);
@@ -165,7 +169,6 @@ uint32_t cantidadHambre = 0, cantidadGestos = 0, cantidadMaceta = 0, cantidadPed
 Compania::Estado compania;
 Juegos::Estado juego;
 Juegos::Pose poseJuego;
-bool juegoInvitado = false;
 bool juegoPendienteToque = false;
 Compania::Modo modoAnterior = Compania::INDEPENDIENTE;
 uint32_t proximoParpadeo = 0;
@@ -623,7 +626,7 @@ void atenderSerial(uint32_t ahora) {
                     unsigned(animo.transcurrido), ensayoPensativo, felicidad);
       Serial.printf("escala=%u oro=%u creciendo=%d\n", unsigned(crecimiento.escala),
                     unsigned(crecimiento.oro), crecimiento.activo);
-      Serial.printf("BITO 1.8.2 ms=%u cuadros=%u max_ms=%u heap=%u min=%u bloque=%u "
+      Serial.printf("BITO 1.8.3 ms=%u cuadros=%u max_ms=%u heap=%u min=%u bloque=%u "
                     "touch=%d audio=%d carteles=%u visible=%d cantos_idle=%u rapido=%d juegos=%d\n",
                     unsigned(ahora), unsigned(cuadros), unsigned(intervaloMaximo),
                     unsigned(ESP.getFreeHeap()), unsigned(ESP.getMinFreeHeap()),
@@ -722,7 +725,13 @@ void atenderSerial(uint32_t ahora) {
 
 void programarJuego(uint32_t ahora) {
   juego.programar(ahora, BITO_JUEGO_MIN_MS, BITO_JUEGO_MAX_MS);
-  juegoInvitado = false;
+}
+
+// Cada juego se anuncia con un trino. Si todavía suena la respuesta a un toque, espera.
+void empezarJuego(uint32_t ahora) {
+  const Juegos::Tipo elegido = juego.siguiente(descanso.etapa == Descanso::CALMA);
+  if (elegido == Juegos::NINGUNO || !juego.empezar(ahora, elegido)) return programarJuego(ahora);
+  AudioBito::cantar(CHIRP_HAPPY, true);
 }
 
 void actualizarToque(uint32_t ahora) {
@@ -785,8 +794,11 @@ void actualizarToque(uint32_t ahora) {
     consumirContacto = toqueAbajoAntes = abajo;
     return;
   }
-  if (abajo && crecimiento.escala != 100) {
-    x = crecimiento.local(x, BITO_CENTER_X);
+  // La planta usa la pantalla. Las zonas de BITO, su tamaño y su lugar.
+  const int pantallaX = x, pantallaY = y;
+  if (abajo && !toqueAbajoAntes) inicioPantalla = {x, y};
+  if (abajo) {
+    x = crecimiento.local(x - iround(corrimiento), BITO_CENTER_X);
     y = crecimiento.local(y, BITO_SOMBRA_Y);
   }
   if (Merienda::escena().aceptaFruta()) {
@@ -796,8 +808,8 @@ void actualizarToque(uint32_t ahora) {
       return;
     }
     const bool empezoEnFruta = toqueAbajoAntes &&
-        Merienda::escena().enFruta(contacto.inicio.x, contacto.inicio.y, ahora);
-    if (abajo && (Merienda::escena().enFruta(x, y, ahora) || empezoEnFruta)) {
+        Merienda::escena().enFruta(inicioPantalla.x, inicioPantalla.y, ahora);
+    if (abajo && (Merienda::escena().enFruta(pantallaX, pantallaY, ahora) || empezoEnFruta)) {
       if (!toqueAbajoAntes) contacto.iniciar(x, y, ahora);
       else {
         const Reaccion evento = contacto.mover(x, y);
@@ -1219,10 +1231,15 @@ void aplicarMerienda(uint32_t ahora, Pose &p) {
     p.hojaCaida += 0.12f * u;
     if ((dt / 700) & 1) p.hojaAgite += 2.4f * u;
   } else if (m.fase == Merienda::CRECE || m.fase == Merienda::ESPERA) {
-    p.brazo = 0.12f;
-    p.miradaX = 6.f;
-    p.miradaY = 3.f;
-    p.hojaAgite += m.fase == Merienda::CRECE ? 1.6f : 0.8f;
+    // La mira al aparecer y cada tanto. Entre medio sigue con lo suyo.
+    const float ms = float(dt % 9000);
+    const float u = suave(ms / 400.f) * (1.f - suave((ms - 3000.f) / 500.f));
+    int x, y, radio;
+    m.fruta(ahora, x, y, radio);
+    p.miradaX = lerpf(p.miradaX, 6.f, u);
+    p.miradaY = lerpf(p.miradaY, clampf(float(y - 150) * 0.05f, -4.f, 4.f), u);
+    p.brazoDer = 0.2f * u;
+    p.hojaAgite += 1.2f * u;
   } else if (m.fase == Merienda::COMIDA) {
     const float u = suave(float(dt) / float(Merienda::ACERCAR_MS));
     p.brazo = 0.55f * u;
@@ -1650,48 +1667,24 @@ void dibujarCartel(Adafruit_GFX &g) {
   }
 }
 
-void dibujarPlanta(Adafruit_GFX &g, uint32_t ahora) {
-  const Merienda::Escena &m = Merienda::escena();
-  if (!m.frutaVisible()) return;
-  const float maceta = m.avanceMaceta(ahora);
-  if (maceta < 0.05f) return;
+Plantas::Copia copiaPlanta;
 
-  const uint16_t barro = rgb565(0xC4, 0x7A, 0x4A);
-  const uint16_t barroOscuro = rgb565(0x8A, 0x4E, 0x2C);
-  const uint16_t tierra = rgb565(0x5A, 0x3A, 0x28);
-  const int mx = Merienda::MACETA_X;
-  const int my = Merienda::MACETA_Y;
-  const int alto = int(22.f * maceta + 0.5f);
-  const int ancho = int(20.f * maceta + 0.5f);
-  g.fillRoundRect(mx - ancho, my - alto, ancho * 2, alto + 2, 4, barroOscuro);
-  g.fillRoundRect(mx - ancho + 2, my - alto + 2, ancho * 2 - 4, alto - 1, 3, barro);
-  g.fillRect(mx - ancho - 3, my - alto - 3, ancho * 2 + 6, 5, barroOscuro);
-  g.fillRect(mx - ancho + 1, my - alto, ancho * 2 - 2, 4, tierra);
+void dibujarPlanta(Lienzo &g, uint32_t ahora) {
+  if (!Merienda::escena().frutaVisible()) return;
+  Objetos::Tela tela{g.getBuffer(), g.width(), g.height(), g.origenY};
+  Plantas::planta(tela, copiaPlanta, Merienda::escena(), ahora, C_FONDO, C_SOMBRA);
+}
 
-  const int baseY = my - alto;
-  for (int i = 0; i < Merienda::TALLOS; ++i) {
-    const float avance = m.avanceTallo(ahora, i);
-    if (avance < 0.04f) continue;
-    const float largo = float(m.largo[i]) * avance;
-    const float tipX = float(mx + (i == 0 ? 0 : m.inclina[i] * 2));
-    const float tipY = float(baseY) - largo;
-    const float baseX = float(mx + (i - 1) * 2);
-    capsula(g, baseX, float(baseY), tipX, tipY, 2.1f, C_HOJA2);
-    if (avance > 0.7f && i > 0) {
-      hoja(g, tipX, tipY + 6.f, tipX + float(m.inclina[i]), tipY + 1.f, 2.4f, C_HOJA, C_HOJA2);
-    }
-  }
-
-  int x, y, radio;
-  m.fruta(ahora, x, y, radio);
-  if (radio < 2) return;
-  const uint16_t rojo = rgb565(0xE2, 0x3B, 0x4A);
-  const uint16_t rojoOscuro = rgb565(0x9A, 0x22, 0x30);
-  g.fillCircle(x, y + 1, radio + 1, rojoOscuro);
-  g.fillCircle(x, y, radio, rojo);
-  g.fillCircle(x - radio / 3, y - radio / 3, radio > 6 ? 2 : 1, rgb565(0xFF, 0x8A, 0x92));
-  hoja(g, float(x), float(y - radio + 1), float(x - 5), float(y - radio - 5), 2.8f, C_HOJA, C_HOJA2);
-  hoja(g, float(x), float(y - radio + 1), float(x + 4), float(y - radio - 4), 2.4f, C_HOJA, C_HOJA2);
+// Una vez por cuadro. BITO se corre a la izquierda mientras haya planta.
+void acomodarBito() {
+  const bool planta = Merienda::escena().frutaVisible() && !descanso.dormido() &&
+                      Vida::estado().etapa != Vida::HUEVO;
+  corrimiento += ((planta ? -24.f - 4.f * (crecimiento.escala - 75) / 25.f : 0.f) - corrimiento) * 0.1f;
+  if (!planta && corrimiento > -0.5f) corrimiento = 0.f;
+  lienzo->corre = iround(corrimiento);
+  if (planta) copiaPlanta.renovar(Merienda::escena(), ultimoCuadro, C_FONDO, C_SOMBRA);
+  Merienda::mutableEscena().bocaX = BITO_CENTER_X + lienzo->corre;
+  Merienda::mutableEscena().bocaY = BITO_SOMBRA_Y - (BITO_SOMBRA_Y - 168) * int(crecimiento.escala) / 100;
 }
 
 void dibujarJuego(Lienzo &g) {
@@ -1789,7 +1782,6 @@ void dibujarBito(Lienzo &g, const Pose &p) {
     if (!gotas[i].activa) continue;
     dibujarLagrima(g, gotas[i].x, gotas[i].y, gotas[i].escala);
   }
-  dibujarPlanta(g, ultimoCuadro);
 }
 
 bool reservarLienzo() {
@@ -1904,8 +1896,11 @@ void atenderCargaCompleta(uint32_t ahora) {
 void presentarCuadro() {
   if (!lienzoListo) return;
   const int alto = lienzoCompleto ? PANTALLA : FRANJA_ALTO;
+  acomodarBito();
+  const int corre = lienzo->corre;
   for (int y = 0; y < PANTALLA; y += alto) {
     lienzo->origenY = y;
+    lienzo->corre = 0;
     if (editor.abierto()) dibujarHora(*lienzo);
     else if (Vida::estado().etapa == Vida::HUEVO) {
       lienzo->fillScreen(C_FONDO);
@@ -1915,8 +1910,11 @@ void presentarCuadro() {
                         Vida::plazoNacer(Vida::estado().cuidados));
     } else {
       lienzo->escala = crecimiento.escala;
+      lienzo->corre = corre;
       dibujarBito(*lienzo, poseVisible);
       lienzo->escala = 100;
+      lienzo->corre = 0;
+      dibujarPlanta(*lienzo, ultimoCuadro);
       if (!poseJuego.detras) dibujarJuego(*lienzo);
       if (nacimiento.presentando)
         Cascaron::dibujar(*lienzo, Vida::estado().edadMs, 1100, false,
@@ -2007,6 +2005,8 @@ void setup() {
     const size_t bytes = PANTALLA * PANTALLA * sizeof(uint16_t);
     cuadroAnterior = static_cast<uint16_t *>(malloc(bytes));
     if (cuadroAnterior) memcpy(cuadroAnterior, lienzo->getBuffer(), bytes);
+    copiaPlanta.pixeles = static_cast<uint16_t *>(
+        malloc(Plantas::Copia::ANCHO * Plantas::Copia::ALTURA * sizeof(uint16_t)));
   }
   if (AudioBito::disponible())
     Serial.println("Serie: a-g cantos, h i j temas, k-q variantes 2 a 8 del tema 1");
@@ -2072,7 +2072,7 @@ void cambiarRutina(uint32_t ahora, bool ajuste, bool dormia) {
     reaccion = REACCION_NADA;
     juego.cancelar(ahora, true);
     poseJuego = {};
-    juegoInvitado = juegoPendienteToque = false;
+    juegoPendienteToque = false;
     compania.salirVigilia();
     Merienda::mutableEscena().ocultar(ahora);
     curiosidad = CUR_NADA;
@@ -2210,13 +2210,14 @@ void loop() {
       Merienda::mutableEscena().ocultar(ahora);
     else {
       const bool libre = reaccion == REACCION_NADA && !saltando && !enTransicion &&
-                         !animo.activo() && gesto == GESTO_NADA;
+                         !animo.activo() && gesto == GESTO_NADA &&
+                         AudioBito::permiteAutomatico(ahora);
       const Merienda::Fase previa = Merienda::escena().fase;
       Merienda::mutableEscena().actualizar(ahora, Vida::estado().actividadMs, Vida::estado().etapa, libre);
       if (previa != Merienda::CRECE && Merienda::escena().fase == Merienda::CRECE) {
         Merienda::guardarAvisos();
-        if (Merienda::escena().tonoOferta && sonidoPermitido && !Bateria::baja() &&
-            compania.modo == Compania::SOCIAL && AudioBito::permiteAutomatico(ahora)) {
+        // Trina cada vez que aparece la planta, en cualquier modo.
+        if (sonidoPermitido && !Bateria::baja()) {
           AudioBito::cantar(AVISO_MACETA);
           ++cantidadMaceta;
         }
@@ -2321,19 +2322,13 @@ void loop() {
         Merienda::escena().fase != Merienda::INDICIO &&
         !crecimiento.activo && !(celebraCargaHasta && ahora < celebraCargaHasta) &&
         gesto == GESTO_NADA && !toqueAbajoAntes;
-    const bool juegoLibreAhora = escenaLibre && AudioBito::permiteAutomatico(ahora);
     if (juegoPendienteToque && reaccion == REACCION_NADA) {
       juegoPendienteToque = false;
-      if (escenaLibre && !juego.activo()) {
-        const Juegos::Tipo elegido = juego.siguiente(descanso.etapa == Descanso::CALMA);
-        if (elegido != Juegos::NINGUNO && juego.empezar(ahora, elegido))
-          juegoInvitado = true;
-      }
+      if (escenaLibre && !juego.activo()) empezarJuego(ahora);
     }
     if (juego.activo()) {
-      const bool sostenerInvitado = juegoInvitado && escenaLibre;
-      if (!juegoLibreAhora && !sostenerInvitado && reaccion == REACCION_NADA)
-        juego.cancelar(ahora, false);
+      // El audio no lo corta: el trino con que empieza también es sonido.
+      if (!escenaLibre && reaccion == REACCION_NADA) juego.cancelar(ahora, false);
       if (descanso.etapa == Descanso::SOMNOLENCIA || Bateria::baja() || descanso.dormido())
         juego.cancelar(ahora, true);
       juego.actualizar(ahora);
@@ -2342,11 +2337,9 @@ void loop() {
         proximaCuriosidad = ahora + esperaCuriosidad();
         proximoGesto = ahora + esperaGesto();
       }
-    } else if (juegoLibreAhora && plazoCumplido(ahora, juego.proximo)) {
-      const bool calma = descanso.etapa == Descanso::CALMA;
-      const Juegos::Tipo elegido = juego.siguiente(calma);
-      if (elegido != Juegos::NINGUNO) juego.empezar(ahora, elegido);
-      else programarJuego(ahora);
+    } else if (escenaLibre && AudioBito::permiteAutomatico(ahora) &&
+               plazoCumplido(ahora, juego.proximo)) {
+      empezarJuego(ahora);
     }
   }
   const uint32_t intervalo = ahora - ultimoCuadro;

@@ -15,7 +15,8 @@ constexpr uint64_t HAMBRE_MS = BITO_FAST_TEST ? 80000ULL : 4ULL * 3600000ULL;
 constexpr uint32_t INDICIO_DUR_MS = 2000;
 constexpr uint32_t CALMA_INDICIO_MIN_MS = BITO_FAST_TEST ? 20000 : 20UL * 60000UL;
 constexpr uint32_t CALMA_INDICIO_MAX_MS = BITO_FAST_TEST ? 28000 : 28UL * 60000UL;
-constexpr uint32_t CRECE_MS = BITO_FAST_TEST ? 4000 : 8000;
+constexpr uint32_t CRECE_MS = BITO_FAST_TEST ? 4000 : 3UL * 60000UL;
+constexpr uint32_t MACETA_MS = 1200;  // la maceta entra enseguida, el resto es la planta
 constexpr uint32_t ESPERA_MS = BITO_FAST_TEST ? 10000 : 10UL * 60000UL;
 constexpr uint32_t GUARDA_MS = 900;
 constexpr uint32_t REOFERTA_MIN_MS = BITO_FAST_TEST ? 8000 : 30UL * 60000UL;
@@ -24,16 +25,19 @@ constexpr uint32_t ESCALON_MIN_MS = BITO_FAST_TEST ? 3000 : 120000;
 constexpr uint32_t ESCALON_MAX_MS = BITO_FAST_TEST ? 6000 : 300000;
 constexpr uint32_t COMIDA_MS = 3500;
 constexpr uint32_t ACERCAR_MS = 400;
-constexpr int TALLOS = 4;
-constexpr int MACETA_X = 168;
-constexpr int MACETA_Y = 214;
-constexpr int FRUTA_X = 168;
-constexpr int FRUTA_Y = 118;
-constexpr int FRUTA_R = 12;
-// El táctil está calibrado hasta x≈161. La zona de toque es más ancha que el dibujo.
-constexpr int TOQUE = 72;
-constexpr int BOCA_X = 120;
-constexpr int BOCA_Y = 168;
+constexpr uint32_t RETIRO_MS = 900;
+
+// Cinco plantas distintas a la derecha de BITO, en píxeles de pantalla.
+enum Especie : uint8_t { MANZANO, FRUTILLA, BANANO, PARRA, CACTUS, ESPECIES, NINGUNA };
+constexpr int MACETA_X = 203, MACETA_Y = 229;
+constexpr int BORDE_Y = MACETA_Y - 25;  // borde de la maceta, de donde nace la planta
+constexpr float ALTO = 1.13f;
+constexpr int FRUTA_R = 13;
+struct Lugar { int8_t x, y; };
+constexpr Lugar FRUTOS[ESPECIES] = {{-3, -70}, {-1, -35}, {-9, -70}, {1, -56}, {0, -94}};
+// A la derecha de x≈161 la calibración del táctil es imprecisa. La zona llega
+// hasta el borde y empieza donde puede caer un dedo apoyado sobre la fruta.
+constexpr int TOQUE_X = 148, TOQUE_ALTO = 44;
 
 struct Apetito {
   uint64_t id, actividadComida;
@@ -63,12 +67,11 @@ struct Escena {
   bool ofertaConsumida = false;
   bool fraseHambre = false;
   bool avisoCambio = false;
-  bool tonoOferta = false;
-  bool migradaHambre = false;
   uint32_t (*azar)(uint32_t, uint32_t) = nullptr;
   uint32_t semilla = 1;
-  int8_t inclina[TALLOS] = {};
-  uint8_t largo[TALLOS] = {};
+  uint8_t especie = NINGUNA;
+  // Boca en pantalla. La actualiza el sketch según el tamaño y el lugar de BITO.
+  int bocaX = BITO_CENTER_X, bocaY = 168;
 
   uint64_t hambre(uint64_t actividad) const {
     return actividad > actividadComida ? actividad - actividadComida : 0;
@@ -93,51 +96,32 @@ struct Escena {
 
   bool aceptaFruta() const { return manzanaLista(); }
 
+  // Otra planta cada vez: nunca la misma dos veces seguidas.
   void sembrar() {
-    uint32_t z = semilla ? semilla : 1;
-    if (azar) z = azar(1, 1000000);
-    semilla = z;
-    inclina[0] = 0;
-    largo[0] = 78;
-    for (int i = 1; i < TALLOS; ++i) {
-      z = z * 1664525u + 1013904223u;
-      int tilt = int(z % 25) - 12;
-      if (tilt > -3 && tilt < 3) tilt = tilt < 0 ? -6 : 6;
-      inclina[i] = int8_t(tilt);
-      largo[i] = uint8_t(48 + (z >> 8) % 20);
-    }
+    semilla = semilla * 1664525u + 1013904223u;
+    const uint32_t z = azar ? azar(0, 999999) : semilla >> 8;
+    if (especie >= ESPECIES) especie = uint8_t(z % ESPECIES);
+    else especie = uint8_t((especie + 1 + z % (ESPECIES - 1)) % ESPECIES);
   }
 
-  float avanceTallo(uint32_t ahora, int i) const {
-    if (fase == ESPERA || fase == COMIDA) return 1.f;
-    if (fase == GUARDA) {
-      const float t = float(ahora - desde) / float(GUARDA_MS);
-      return t >= 1.f ? 0.f : 1.f - t;
-    }
-    if (fase != CRECE) return 0.f;
-    const float t = float(ahora - desde) / float(CRECE_MS);
-    const float inicio = 0.16f + 0.16f * float(i);
-    const float fin = inicio + 0.18f;
-    if (t <= inicio) return 0.f;
-    if (t >= fin) return 1.f;
-    return (t - inicio) / (fin - inicio);
+  // 0 a 1. La maceta ocupa el primer 12 %.
+  float crecimiento(uint32_t ahora) const {
+    if (fase != CRECE) return frutaVisible() ? 1.f : 0.f;
+    const uint32_t dt = ahora - desde;
+    if (dt < MACETA_MS) return 0.12f * float(dt) / float(MACETA_MS);
+    if (dt >= CRECE_MS) return 1.f;
+    return 0.12f + 0.88f * float(dt - MACETA_MS) / float(CRECE_MS - MACETA_MS);
   }
 
-  float avanceMaceta(uint32_t ahora) const {
-    if (fase == ESPERA || fase == COMIDA) return 1.f;
-    if (fase == GUARDA) {
-      const float t = float(ahora - desde) / float(GUARDA_MS);
-      return t >= 1.f ? 0.f : 1.f - t;
-    }
-    if (fase != CRECE) return 0.f;
-    const float t = float(ahora - desde) / float(CRECE_MS);
-    return t <= 0.f ? 0.f : (t >= 0.16f ? 1.f : t / 0.16f);
-  }
-
-  bool manzanaVisible(uint32_t ahora) const {
-    if (fase == ESPERA || fase == COMIDA) return true;
-    if (fase != CRECE) return false;
-    return float(ahora - desde) / float(CRECE_MS) >= 0.86f;
+  // Tamaño general: 1, salvo mientras se retira.
+  float talla(uint32_t ahora) const {
+    const uint32_t dt = ahora - desde;
+    uint32_t inicio = 0;
+    if (fase == COMIDA) inicio = COMIDA_MS - RETIRO_MS;
+    else if (fase != GUARDA) return 1.f;
+    if (dt <= inicio) return 1.f;
+    const float t = float(dt - inicio) / float(RETIRO_MS);
+    return t >= 1.f ? 0.f : 1.f - t;
   }
 
   void programar(uint32_t ahora, uint32_t minimo, uint32_t maximo) {
@@ -155,8 +139,6 @@ struct Escena {
     ofertaConsumida = false;
     fraseHambre = false;
     avisoCambio = false;
-    tonoOferta = false;
-    migradaHambre = false;
     proximo = ahora;
     semilla = 1;
   }
@@ -190,7 +172,6 @@ struct Escena {
         if (ayuno >= OFERTA_MS && libre) {
           fase = CRECE;
           desde = ahora;
-          tonoOferta = !ofertaConsumida && !migradaHambre;
           ofertaConsumida = true;
           avisoCambio = true;
           sembrar();
@@ -241,8 +222,6 @@ struct Escena {
           registrada = false;
           ofertaConsumida = false;
           fraseHambre = false;
-          migradaHambre = false;
-          tonoOferta = false;
           avisoCambio = true;
           proximo = ahora + CALMA_INDICIO_MIN_MS;
         }
@@ -259,31 +238,24 @@ struct Escena {
     return true;
   }
 
+  // Fruto que se toca y que BITO se come, en pantalla.
   void fruta(uint32_t ahora, int &x, int &y, int &radio) const {
-    x = FRUTA_X + inclina[TALLOS - 1];
-    y = FRUTA_Y;
+    const Lugar l = FRUTOS[especie < ESPECIES ? especie : MANZANO];
+    x = MACETA_X + l.x;
+    y = BORDE_Y + l.y;
     radio = FRUTA_R;
     const uint32_t dt = ahora - desde;
     if (fase == CRECE) {
-      const float t = float(dt) / float(CRECE_MS);
-      radio = t < 0.86f ? 0 : int(FRUTA_R * ((t - 0.86f) / 0.14f) + 0.5f);
+      const float t = (crecimiento(ahora) - 0.86f) / 0.14f;
+      radio = t <= 0.f ? 0 : int(float(FRUTA_R) * t + 0.5f);
     } else if (fase == GUARDA) {
-      const float t = dt >= GUARDA_MS ? 1.f : float(dt) / float(GUARDA_MS);
-      radio = FRUTA_R - int(float(FRUTA_R) * t);
+      radio = int(float(FRUTA_R) * talla(ahora) + 0.5f);
     } else if (fase == COMIDA) {
-      if (dt < ACERCAR_MS) {
-        const float t = float(dt) / float(ACERCAR_MS);
-        const float u = t * t * (3.f - 2.f * t);
-        const int origenX = FRUTA_X + inclina[TALLOS - 1];
-        x = int(origenX + (BOCA_X - origenX) * u + 0.5f);
-        y = int(FRUTA_Y + (BOCA_Y - FRUTA_Y) * u + 0.5f);
-      } else {
-        x = BOCA_X;
-        y = BOCA_Y;
-        if (dt < ACERCAR_MS + 700) radio = 9;
-        else if (dt < ACERCAR_MS + 1500) radio = 5;
-        else radio = 0;
-      }
+      const float t = dt >= ACERCAR_MS ? 1.f : float(dt) / float(ACERCAR_MS);
+      const float u = t * t * (3.f - 2.f * t);
+      x = int(float(x) + float(bocaX - x) * u + 0.5f);
+      y = int(float(y) + float(bocaY - y) * u + 0.5f);
+      if (dt >= ACERCAR_MS) radio = dt < ACERCAR_MS + 700 ? 10 : dt < ACERCAR_MS + 1500 ? 6 : 0;
     }
   }
 
@@ -291,8 +263,7 @@ struct Escena {
     if (!aceptaFruta()) return false;
     int x, y, r;
     fruta(ahora, x, y, r);
-    const int mitad = TOQUE / 2;
-    return px >= x - mitad && px <= x + mitad && py >= y - mitad && py <= y + mitad;
+    return px >= TOQUE_X && py >= y - TOQUE_ALTO && py <= y + TOQUE_ALTO;
   }
 };
 

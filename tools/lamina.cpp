@@ -26,8 +26,13 @@ int main() {
         printf("<g fill=\"#%06x\"><circle cx=\"100\" cy=\"145\" r=\"12\"/><circle cx=\"134\" cy=\"177\" r=\"15\"/><circle cx=\"141\" cy=\"121\" r=\"7\"/></g></g>\n", p.piel);
         continue;
       }
-      printf("<path fill=\"%s\" d=\"M120 73 Q82 58 %d 25 Q125 29 120 73 Q123 36 155 %d Q152 67 120 73\"/>",
-             etapa == 3 ? "#ffcf59" : "#b5e966", 93 + r.hoja, 40 - r.hoja);
+      const bool mayor = etapa == 3;
+      if (mayor) {
+        printf("<path fill=\"#ffcf59\" d=\"M120 73 Q76 64 %d 39 Q112 24 120 73 Q135 32 %d 51 Q148 75 120 73\"/>", 67 + r.hoja, 170 - r.hoja);
+      } else {
+        printf("<path fill=\"#b5e966\" d=\"M120 73 Q82 58 %d 25 Q125 29 120 73 Q123 36 155 %d Q152 67 120 73\"/>",
+               93 + r.hoja, 40 - r.hoja);
+      }
       printf("<g fill=\"#%06x\" stroke=\"#%06x\" stroke-width=\"4\">", p.piel, p.borde);
       puts(R"svg(<ellipse cx="86" cy="202" rx="19" ry="10"/><ellipse cx="154" cy="202" rx="19" ry="10"/>
 <ellipse cx="52" cy="163" rx="12" ry="19"/><ellipse cx="188" cy="163" rx="12" ry="19"/>
@@ -36,9 +41,19 @@ int main() {
       for (int lado : {-1, 1}) {
         const int x = 120 + lado * 33;
         printf("<ellipse cx=\"%d\" cy=\"140\" rx=\"11\" ry=\"6\" fill=\"#%06x\"/>", 120 + lado * 47, p.mejilla);
+        if (mayor) {
+          // Anteojos y cejas claras para distinguir la vejez en la lámina estática.
+          printf(R"svg(<g transform="translate(%d 118)" fill="none" stroke="#163444" stroke-linecap="round">
+<path d="M-13 -26 Q0 -35 13 -26" stroke="#fff9e6" stroke-width="8"/>
+<circle r="23" stroke-width="5"/><path d="M-10 3 Q0 -10 10 3" stroke-width="5"/>
+<path d="M-16 -7 Q-14 -13 -8 -16" stroke="white" stroke-width="3"/></g>)svg", x);
+          continue;
+        }
         printf("<ellipse cx=\"%d\" cy=\"119\" rx=\"%.1f\" ry=\"%d\" fill=\"#163444\"/><circle cx=\"%d\" cy=\"113\" r=\"4\" fill=\"white\"/>",
                x, 11.5 + r.ojo + (etapa == 1 ? 2 : 0), etapa == 1 ? 19 : 16, x - 3);
       }
+      if (mayor)
+        puts(R"svg(<path d="M64 118 L49 112 M110 117 Q120 110 130 117 M176 118 L191 112" stroke="#163444" stroke-width="5" fill="none" stroke-linecap="round"/>)svg");
       puts("<path d=\"M104 149 Q120 165 136 149\" fill=\"none\" stroke=\"#163444\" stroke-width=\"5\" stroke-linecap=\"round\"/></g>");
     }
   }

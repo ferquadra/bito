@@ -2,7 +2,7 @@
 
 #include <stdint.h>
 
-// BITO 1.8.4 · configuración para uso normal.
+// BITO 1.8.5 · configuración para uso normal.
 // Ajustar acá después de mirar la pantalla real.
 
 constexpr int BITO_CENTER_X = 120;
@@ -99,8 +99,15 @@ constexpr uint32_t BITO_CANTO_MAX_MS = BITO_FAST_TEST ? 30000 : 12UL * 60000;
 // Una canción cada tantos cantos.
 constexpr int BITO_CANCION_CADA_MIN = 2;
 constexpr int BITO_CANCION_CADA_MAX = 3;
-// Una de cada tantas canciones es inventada. Las otras son las suyas.
-constexpr int BITO_INVENTADA_CADA = 3;
+// Una de cada tantas canciones espontáneas es inventada. Las otras son las suyas.
+constexpr int BITO_INVENTADA_CADA = 2;
+// Después de una caricia espera esto e inventa una canción.
+constexpr uint32_t BITO_CANCION_CARICIA_MS = BITO_FAST_TEST ? 8000 : 45000;
+// «Canté una canción» solo se dice poco después de cantarla.
+constexpr uint32_t BITO_RECIEN_CANTO_MS = BITO_FAST_TEST ? 10000 : 120000;
+// Emociones cortas de la niñez.
+constexpr uint32_t BITO_MOMENTO_MIN_MS = BITO_FAST_TEST ? 6000 : 8UL * 60000;
+constexpr uint32_t BITO_MOMENTO_MAX_MS = BITO_FAST_TEST ? 12000 : 16UL * 60000;
 // Frases de cada canción durante la niñez. Después suena entera.
 constexpr int BITO_CANCION_FRASES_NINEZ = 4;
 

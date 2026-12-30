@@ -59,8 +59,7 @@ int main() {
     assert(f);
     if (esPedido(*f)) ++pedidos;
     assert(f->contexto != SOLO_CON_SUENO && f->contexto != SOLO_BATERIA &&
-           f->contexto != SOLO_HAMBRE && f->contexto != SOLO_PASEO &&
-           f->contexto != SOLO_CANCION && f->contexto != SOLO_MERIENDA);
+           f->contexto != SOLO_HAMBRE && f->contexto != SOLO_CANCION);
     for (auto previa : anteriores) assert(previa != f);
     anteriores[i % 3] = f;
     if (emocion != CONTENTO && emocion != MUY_CONTENTO) assert(f->contexto != SOLO_ALEGRE);
@@ -87,7 +86,7 @@ int main() {
   sinPedido.programar(ahora, azar);
   ahora += sinPedido.espera;
   sinPedido.actualizar(ahora, CONTENTO, false, azar, false, false, Vida::JUVENTUD, 0,
-                       false, false, false, false, false);
+                       false, false, false);
   assert(sinPedido.actual && !esPedido(*sinPedido.actual));
 
   Mensajes baja;
@@ -102,20 +101,22 @@ int main() {
   hambre.actualizar(ahora, CONTENTO, false, azar, false, false, Vida::JUVENTUD, 0, true);
   assert(hambre.actual && hambre.actual->contexto == SOLO_HAMBRE);
 
-  bool vioPaseo = false;
-  for (int i = 0; i < 80 && !vioPaseo; ++i) {
+  // «Canté una canción» solo si cantó hace poco. La fruta se avisa al comer, nunca por sorteo.
+  bool vioCancion = false;
+  for (int i = 0; i < 200; ++i) {
     Mensajes recuerdo;
     recuerdo.programar(ahora, azar);
     ahora += recuerdo.espera;
-    recuerdo.actualizar(ahora, CONTENTO, false, azar, false, false, Vida::JUVENTUD, 0,
-                        false, true, false, false);
+    const bool recien = i & 1;
+    recuerdo.actualizar(ahora, CONTENTO, false, azar, false, false, Vida::JUVENTUD, 0, false, recien);
     assert(recuerdo.actual);
-    assert(recuerdo.actual->contexto != SOLO_CANCION &&
-           recuerdo.actual->contexto != SOLO_MERIENDA);
-    vioPaseo = recuerdo.actual->contexto == SOLO_PASEO;
+    if (recuerdo.actual->contexto == SOLO_CANCION) assert(recien);
+    vioCancion |= recuerdo.actual->contexto == SOLO_CANCION;
     ahora += BITO_MENSAJE_MS;
   }
-  assert(vioPaseo);
+  assert(vioCancion);
+  for (const Frase &f : FRASES) assert(strcmp(f.texto, FRASE_FRUTA.texto) && !strstr(f.texto, "paseo"));
+  assert(linea.preparar(FRASE_FRUTA.texto));
 
   bool vioNinez = false;
   for (int i = 0; i < 40 && !vioNinez; ++i) {
@@ -123,7 +124,7 @@ int main() {
     ninez.programar(ahora, azar);
     ahora += ninez.espera;
     ninez.actualizar(ahora, CONTENTO, false, azar, false, false, Vida::NINEZ, 0,
-                     false, false, false, false, false);
+                     false, false, false);
     assert(ninez.actual);
     vioNinez = ninez.actual->vocabulario == PRIMERAS;
     ahora += BITO_MENSAJE_MS;

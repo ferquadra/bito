@@ -37,6 +37,8 @@ struct Pose {
   float lengua;
   float brilloHumedo;
   float llanto;
+  float asombro = 0.f;   // agranda los ojos
+  float rubor = 0.f;     // agranda y enciende las mejillas
   float brazoDer = 0.f;  // alza extra del brazo derecho de la pantalla
 };
 

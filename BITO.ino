@@ -1,4 +1,4 @@
-// BITO 1.8.4 · mascota virtual | Waveshare ESP32-C6-Touch-LCD-1.54
+// BITO 1.8.5 · mascota virtual | Waveshare ESP32-C6-Touch-LCD-1.54
 // Vida autónoma, interacción táctil, mensajes y canto local.
 // Hall permanece intacto en ~/ESP32/Hall/. Sin red, captura ni microSD.
 
@@ -37,6 +37,7 @@
 #include "bito_plantas.h"
 #include "bito_inventiva.h"
 #include "bito_bano.h"
+#include "bito_momentos.h"
 
 // Arduino declara todas las funciones antes de la primera. Dos reciben Lienzo.
 class Lienzo;
@@ -60,6 +61,9 @@ Bano::Estado bano;
 LineaMensaje cartelBano;
 Inventiva::Taller taller;
 int estiloTaller = -1;
+Momentos::Estado momento;
+bool cancionPendiente = false;  // la inspiró una caricia
+uint32_t cancionEn = 0, cantoCompletoEn = 0;
 float corrimiento = 0.f;
 PuntoToque inicioPantalla{};
 Paseo::Estado paseo;
@@ -543,6 +547,11 @@ void reconocerCaricia(uint32_t ahora) {
   iniciarReaccion(REACCION_CARICIA, ahora, BITO_CARICIA_MS);
   AudioBito::cantar(CHIRP_AFFECTION, true);
   ++cantidadGestos;
+  // La caricia lo inspira. Las siguientes no estiran la espera.
+  if (!cancionPendiente && !descanso.vigilia) {
+    cancionPendiente = true;
+    cancionEn = ahora + BITO_CANCION_CARICIA_MS;
+  }
   compania.contacto(Vida::estado().actividadMs);
   if (BITO_DEBUG) Serial.printf("Caricia felicidad %d\n", felicidad);
 }
@@ -620,11 +629,11 @@ void inventar() {
     Inventiva::Azar az{esp_random()};
     taller.empezar(esp_random(), Inventiva::elegirEstilo(az, ninez, vejez, calma));
   }
-  taller.avanzar();
+  for (int i = 0; i < 2; ++i) taller.avanzar();
 }
 
-bool cantarInventada() {
-  if (!taller.lista()) return false;
+bool cantarInventada(bool apurada) {
+  if (!(apurada ? taller.sirve() : taller.lista())) return false;
   Melodia melodia;
   Inventiva::interpretar(taller.estilo, taller.mejor, melodia);
   if (!AudioBito::cantarInventada(melodia)) return false;
@@ -634,13 +643,27 @@ bool cantarInventada() {
   return true;
 }
 
+// La canción de después de una caricia. Espera a que termine lo que esté haciendo.
+void atenderInspiracion(uint32_t ahora, bool ocupado) {
+  if (!cancionPendiente || !plazoCumplido(ahora, cancionEn)) return;
+  if (!sonidoPermitido || Bateria::baja() || ahora - cancionEn > 10UL * 60000) {
+    cancionPendiente = false;
+    return;
+  }
+  if (ocupado || !cantarInventada(true)) return;
+  cancionPendiente = false;
+  ++cantidadCanciones;
+  programarCanto(ahora);
+}
+
 // Sale solo si no corta nada: ni juego, ni comida, ni canción, ni mimo.
 bool banoLibre(uint32_t ahora) {
   return descanso.etapa == Descanso::DIA && !descanso.despertando && Vida::estado().etapa != Vida::HUEVO &&
          !nacimiento.presentando && !crecimiento.activo && !Bateria::baja() && !juego.activo() &&
          !juegoPendienteToque && Merienda::escena().fase == Merienda::CALMA && !mensajes.actual &&
          reaccion == REACCION_NADA && !toqueAbajoAntes && !enTransicion && !saltando && !saltosRestantes &&
-         gesto == GESTO_NADA && !animo.activo() && !paseo.enRegreso(ahora) &&
+         gesto == GESTO_NADA && !animo.activo() && !momento.activo() && !cancionPendiente &&
+         !paseo.enRegreso(ahora) &&
          !(celebraCargaHasta && ahora < celebraCargaHasta) && AudioBito::permiteAutomatico(ahora);
 }
 
@@ -692,7 +715,7 @@ void atenderSerial(uint32_t ahora) {
                     unsigned(animo.transcurrido), ensayoPensativo, felicidad);
       Serial.printf("escala=%u oro=%u creciendo=%d\n", unsigned(crecimiento.escala),
                     unsigned(crecimiento.oro), crecimiento.activo);
-      Serial.printf("BITO 1.8.4 ms=%u cuadros=%u max_ms=%u heap=%u min=%u bloque=%u "
+      Serial.printf("BITO 1.8.5 ms=%u cuadros=%u max_ms=%u heap=%u min=%u bloque=%u "
                     "touch=%d audio=%d carteles=%u visible=%d cantos_idle=%u rapido=%d juegos=%d\n",
                     unsigned(ahora), unsigned(cuadros), unsigned(intervaloMaximo),
                     unsigned(ESP.getFreeHeap()), unsigned(ESP.getMinFreeHeap()),
@@ -707,6 +730,7 @@ void atenderSerial(uint32_t ahora) {
       Serial.printf("inventadas=%u candidatas=%d bano=%u bano_hecho=%d bano_segundo=%d\n",
                     unsigned(cantidadInventadas), taller.candidatas, unsigned(bano.fase), bano.hecho,
                     bano.momento);
+      Serial.printf("momento=%u cancion_pendiente=%d\n", unsigned(momento.tipo), cancionPendiente);
       Serial.printf("rutina=%d luz=%d despertar=%d vigilia=%d ", int(descanso.etapa), digitalRead(LUZ),
                     descanso.despertando, descanso.vigilia);
       Serial.printf("segundos_dia=%d ajuste=%d sonido=%d PA=%d\n", segundosLocales,
@@ -733,7 +757,14 @@ void atenderSerial(uint32_t ahora) {
       continue;
     }
     if (c == 'x') {
-      Serial.println(cantarInventada() ? "Melodia inventada" : "Melodia: todavia no se puede");
+      Serial.println(cantarInventada(false) ? "Melodia inventada" : "Melodia: todavia no se puede");
+      continue;
+    }
+    if (c == 'y') {
+      if (banoLibre(ahora)) {
+        momento.empezar(ahora, Momentos::Tipo(momento.ultimo % Momentos::TIPOS + 1));
+        Serial.printf("Momento %u\n", unsigned(momento.tipo));
+      } else Serial.println("Momento: ahora no se puede");
       continue;
     }
     if (c == 'z') {
@@ -1124,7 +1155,7 @@ void aplicarVida(uint32_t ahora, Pose &p) {
   }
 
   const bool ocupado = animo.activo() || enTransicion || saltando || saltosRestantes > 0 || gesto != GESTO_NADA ||
-                       reaccion != REACCION_NADA || toqueAbajoAntes || juego.activo() || bano.activo();
+                       reaccion != REACCION_NADA || toqueAbajoAntes || juego.activo() || bano.activo() || momento.activo();
   if (!ocupado && emocion != MUY_TRISTE && plazoCumplido(ahora, proximaCuriosidad)) {
     elegirCuriosidad(ahora);
   }
@@ -1261,7 +1292,7 @@ void actualizarAnimo(uint32_t ahora) {
   const bool pausa = editor.abierto() || descanso.despertando || toqueAbajoAntes ||
                      reaccion != REACCION_NADA || enTransicion || saltando || saltosRestantes;
   const bool libre = !mensajes.actual && gesto == GESTO_NADA && curiosidad == CUR_NADA &&
-                     !digitalRead(BITO_PA_CTRL) && !juego.activo() && !bano.activo();
+                     !digitalRead(BITO_PA_CTRL) && !juego.activo() && !bano.activo() && !momento.activo();
   if (prioridad) ensayoPensativo = false;
   if (ensayoPensativo && !pausa && libre) {
     animo.pensar(ahora, BITO_TRISTE_MIN_MS);
@@ -1335,6 +1366,63 @@ void aplicarMerienda(uint32_t ahora, Pose &p) {
       p.ojoAbierto = 0.f;
       p.bocaCurva = 0.95f;
       p.bocaAbierta = dt < Merienda::ACERCAR_MS + 1500 ? 0.55f : 0.f;
+    }
+  }
+}
+
+void aplicarMomento(uint32_t ahora, Pose &p) {
+  if (!momento.activo() || reaccion != REACCION_NADA) return;
+  const float ms = float(ahora - momento.desde), total = float(Momentos::duracion(momento.tipo));
+  const float u = suave(ms / 450.f) * suave((total - ms) / 600.f);
+  if (momento.tipo == Momentos::CURIOSO) {
+    // Se asoma hacia un lado, después hacia el otro, con una hojita parada.
+    const float lado = 1.f - 2.f * suave((ms - total * 0.45f) / 700.f);
+    p.miradaX = lerpf(p.miradaX, 6.f * lado, u);
+    p.miradaY = lerpf(p.miradaY, -1.5f, u);
+    p.bodyDX += 7.f * lado * u;
+    p.asombro = 0.35f * u;
+    p.hojaVaiven += 5.f * lado * u;
+    p.bocaCurva = lerpf(p.bocaCurva, 0.35f, u);
+    p.bocaAncho = lerpf(p.bocaAncho, 18.f, u);
+  } else if (momento.tipo == Momentos::SORPRESA) {
+    // Un salto chiquito, ojos y boca redondos, y al final se ríe.
+    const float susto = u * (1.f - suave((ms - 2600.f) / 500.f));
+    if (ms < 420.f) p.bodyDY -= 16.f * sinf(ms / 420.f * float(M_PI));
+    p.asombro = susto;
+    p.brazo = lerpf(p.brazo, 0.55f, susto);
+    p.hojaCaida *= 1.f - susto;
+    p.hojaAgite += 3.f * susto * suave((900.f - ms) / 500.f);
+    if (susto > 0.4f && p.canto < 0.08f) {
+      p.bocaAbierta = 0.4f;
+      p.bocaAncho = 17.f;
+    }
+    const float risa = u - susto;
+    p.bocaCurva = lerpf(p.bocaCurva, 1.f, risa);
+    if (risa > 0.5f) p.ojoFeliz = 1.f;
+  } else if (momento.tipo == Momentos::VERGUENZA) {
+    // Se sonroja, baja la mirada, espía de reojo y se balancea.
+    const float espia = suave((ms - 3200.f) / 300.f) * (1.f - suave((ms - 4300.f) / 300.f));
+    p.rubor = u;
+    p.miradaX = lerpf(p.miradaX, -5.f + 7.f * espia, u);
+    p.miradaY = lerpf(p.miradaY, 5.f - 5.f * espia, u);
+    p.bodyDX += 4.f * sinf(ms * 0.0032f) * u;
+    p.brazo = lerpf(p.brazo, 0.18f, u);
+    p.hojaCaida += 0.22f * u;
+    p.ojoAbierto *= 1.f - 0.22f * u;
+    p.bocaCurva = lerpf(p.bocaCurva, 0.75f, u);
+    p.bocaAncho = lerpf(p.bocaAncho, 17.f, u);
+  } else {
+    // Rebota con los brazos arriba.
+    const float salto = fabsf(sinf(ms * 0.0085f));
+    p.bodyDY -= 13.f * salto * u;
+    p.squashY *= 1.f - 0.05f * (1.f - salto) * u;
+    p.brazo = lerpf(p.brazo, 0.8f + 0.2f * sinf(ms * 0.017f), u);
+    p.hojaAgite += 3.5f * sinf(ms * 0.02f) * u;
+    p.bocaCurva = lerpf(p.bocaCurva, 1.f, u);
+    p.bocaAncho = lerpf(p.bocaAncho, 40.f, u);
+    if (u > 0.5f) {
+      p.ojoFeliz = 1.f;
+      p.ojoAbierto = 1.f;
     }
   }
 }
@@ -1477,6 +1565,7 @@ void actualizarAnimacion(uint32_t ahora) {
   aplicarRutina(ahora, p);
   aplicarMerienda(ahora, p);
   aplicarBano(ahora, p);
+  aplicarMomento(ahora, p);
   if (poseJuego.activo && reaccion == REACCION_NADA && !saltando) {
     const float peso = poseJuego.peso;
     p.miradaX = lerpf(p.miradaX, poseJuego.miradaX, peso);
@@ -1587,9 +1676,9 @@ void dibujarPie(Adafruit_GFX &g, int x, int y) {
 }
 
 void dibujarOjoOval(Adafruit_GFX &g, float x, float y, float abierto, float mx,
-                    float my, bool humedo) {
-  const float alto = 16.f * clampf(abierto, 0.08f, 1.f);
-  const float ancho = 11.5f + .1f * (100 - crecimiento.escala) + Vida::rasgos().ojo;
+                    float my, bool humedo, float asombro) {
+  const float alto = (16.f + 3.5f * asombro) * clampf(abierto, 0.08f, 1.f);
+  const float ancho = 11.5f + .1f * (100 - crecimiento.escala) + Vida::rasgos().ojo + 2.f * asombro;
   if (abierto < 0.28f) {
     capsula(g, x - 10.f, y + 1.f, x + 10.f, y + 1.f, 2.2f, C_CARA);
     return;
@@ -1695,7 +1784,7 @@ void anotarHojaJuego(const Pose &p) {
 void actualizarMensajesYCanto(uint32_t ahora) {
   const bool ocupado = reaccion != REACCION_NADA || toqueAbajoAntes || enTransicion ||
                        saltando || saltosRestantes > 0 || gesto != GESTO_NADA ||
-                       juego.activo() || bano.activo() || !AudioBito::permiteAutomatico(ahora);
+                       juego.activo() || bano.activo() || momento.activo() || !AudioBito::permiteAutomatico(ahora);
   const Frase *anterior = mensajes.actual;
   const Emocion visible = animo.visible(emocion);
   const bool triste = visible == TRISTE || visible == MUY_TRISTE;
@@ -1706,9 +1795,7 @@ void actualizarMensajesYCanto(uint32_t ahora) {
                       descanso.etapa == Descanso::SOMNOLENCIA, Bateria::baja(),
                       Vida::estado().etapa, Vida::estado().edadEtapa(),
                       pideHambre,
-                      Recuerdos::libro().tiene(Recuerdos::PASEO),
-                      Recuerdos::libro().tiene(Recuerdos::CANCION),
-                      Recuerdos::libro().tiene(Recuerdos::MERIENDA),
+                      cantoCompletoEn && ahora - cantoCompletoEn < BITO_RECIEN_CANTO_MS,
                       compania.puedePedido(ahora));
   if (!anterior && mensajes.actual) {
     ++cantidadCarteles;
@@ -1724,7 +1811,8 @@ void actualizarMensajesYCanto(uint32_t ahora) {
     }
     // Los carteles cotidianos se muestran en silencio.
   }
-  if (sonidoPermitido && !ocupado && !mensajes.actual && AudioBito::disponible() &&
+  atenderInspiracion(ahora, ocupado);
+  if (sonidoPermitido && !ocupado && !cancionPendiente && !mensajes.actual && AudioBito::disponible() &&
       compania.venceCanto(ahora)) {
     static int hastaCancion = azarEntre(BITO_CANCION_CADA_MIN, BITO_CANCION_CADA_MAX);
     Canto tipo = triste ? CHIRP_SAD : (visible == MUY_CONTENTO ? CHIRP_HAPPY : CHIRP_IDLE);
@@ -1732,7 +1820,7 @@ void actualizarMensajesYCanto(uint32_t ahora) {
     const bool puedeCancion = visible == CONTENTO || visible == MUY_CONTENTO;
     static int hastaInventada = BITO_INVENTADA_CADA;
     const bool cancion = puedeCancion && --hastaCancion == 0;
-    if (cancion && --hastaInventada <= 0 && cantarInventada()) {
+    if (cancion && --hastaInventada <= 0 && cantarInventada(false)) {
       // Si todavía no terminó de componer, canta una de las suyas y prueba la próxima vez.
       hastaInventada = BITO_INVENTADA_CADA;
       hastaCancion = azarEntre(BITO_CANCION_CADA_MIN, BITO_CANCION_CADA_MAX);
@@ -1917,9 +2005,11 @@ void dibujarBito(Lienzo &g, const Pose &p) {
   g.fillEllipse(iround(cx), iround(bitoY(178.f, dy)), 40, 21, C_PANZA);
 
   g.fillEllipse(iround(bitoX(73.f, p.bodyDX + p.miradaX * 0.3f)),
-                iround(bitoY(140.f, dy + p.miradaY * 0.3f)), 11, 6, C_MEJILLA);
+                iround(bitoY(140.f, dy + p.miradaY * 0.3f)), 11 + iround(5.f * p.rubor),
+                6 + iround(3.f * p.rubor), C_MEJILLA);
   g.fillEllipse(iround(bitoX(167.f, p.bodyDX + p.miradaX * 0.3f)),
-                iround(bitoY(140.f, dy + p.miradaY * 0.3f)), 11, 6, C_MEJILLA);
+                iround(bitoY(140.f, dy + p.miradaY * 0.3f)), 11 + iround(5.f * p.rubor),
+                6 + iround(3.f * p.rubor), C_MEJILLA);
 
   const float ojoY = bitoY(119.f, dy + p.miradaY);
   const float ojoIX = bitoX(87.f, p.bodyDX + p.miradaX);
@@ -1939,13 +2029,13 @@ void dibujarBito(Lienzo &g, const Pose &p) {
     dibujarOjoLlanto(g, ojoDX, ojoY, 1.f);
   } else {
     dibujarOjoOval(g, ojoIX, ojoY, p.ojoAbierto, p.miradaX, p.miradaY,
-                   p.brilloHumedo > 0.4f);
+                   p.brilloHumedo > 0.4f, p.asombro);
     // Al despertarse por movimiento, entreabrir primero un solo ojo.
     float aperturaDerecha = p.ojoAbierto;
     if (descanso.vigilia && descanso.despertando && reaccion == REACCION_NADA)
       aperturaDerecha *= suave((float(ultimoCuadro - descanso.desde) - 2100.f) / 850.f);
     dibujarOjoOval(g, ojoDX, ojoY, aperturaDerecha, p.miradaX, p.miradaY,
-                   p.brilloHumedo > 0.4f);
+                   p.brilloHumedo > 0.4f, p.asombro);
   }
 
   dibujarBoca(g, cx + p.miradaX * 0.35f, bitoY(151.f, dy + p.miradaY * 0.25f), p);
@@ -2249,6 +2339,8 @@ void cambiarRutina(uint32_t ahora, bool ajuste, bool dormia) {
     poseJuego = {};
     juegoPendienteToque = false;
     bano.cancelar();
+    momento.programar(ahora, azarEntre);
+    cancionPendiente = false;
     compania.salirVigilia();
     Merienda::mutableEscena().ocultar(ahora);
     curiosidad = CUR_NADA;
@@ -2387,7 +2479,8 @@ void loop() {
     else {
       const bool libre = reaccion == REACCION_NADA && !saltando && !enTransicion &&
                          !animo.activo() && gesto == GESTO_NADA &&
-                         !bano.activo() && AudioBito::permiteAutomatico(ahora);
+                         !bano.activo() && !momento.activo() && !cancionPendiente &&
+                         AudioBito::permiteAutomatico(ahora);
       const Merienda::Fase previa = Merienda::escena().fase;
       Merienda::mutableEscena().actualizar(ahora, Vida::estado().actividadMs, Vida::estado().etapa, libre);
       if (previa != Merienda::CRECE && Merienda::escena().fase == Merienda::CRECE) {
@@ -2397,6 +2490,10 @@ void loop() {
           AudioBito::cantar(AVISO_MACETA);
           ++cantidadMaceta;
         }
+      }
+      if (previa == Merienda::COMIDA && Merienda::escena().fase == Merienda::CALMA && !mensajes.actual) {
+        mensajes.pedirExacta(FRASE_FRUTA, ahora, Carga::visible(), 12000);
+        ++cantidadCarteles;
       }
       if (previa != Merienda::ESPERA && Merienda::escena().fase == Merienda::ESPERA && toqueAbajoAntes)
         frutaBloqueada = true;
@@ -2422,7 +2519,10 @@ void loop() {
       Vida::cuidado();
     }
   }
-  if (AudioBito::consumirCancionCompleta()) Recuerdos::anotar(Recuerdos::CANCION);
+  if (AudioBito::consumirCancionCompleta()) {
+    Recuerdos::anotar(Recuerdos::CANCION);
+    cantoCompletoEn = ahora ? ahora : 1;
+  }
   actualizarCrecimiento(ahora);
   atenderSerial(ahora);
   Suspension::atenderPrueba();
@@ -2493,7 +2593,15 @@ void loop() {
     atenderCambioModo(ahora);
     if (vigiliaNormal && bano.actualizar(ahora, segundosLocales, banoLibre(ahora), azarEntre))
       atenderBano(ahora);
-    const bool escenaLibre = BITO_JUEGOS && vigiliaNormal && !bano.activo() &&
+    // Un contacto, una planta o un cartel lo terminan sin apuro.
+    if (momento.activo() && (reaccion != REACCION_NADA || toqueAbajoAntes || !vigiliaNormal))
+      momento.programar(ahora, azarEntre);
+    if (vigiliaNormal &&
+        momento.actualizar(ahora, Vida::estado().etapa == Vida::NINEZ && banoLibre(ahora), azarEntre)) {
+      if (momento.tipo == Momentos::SORPRESA) AudioBito::cantar(CHIRP_CURIOUS);
+      if (momento.tipo == Momentos::ENTUSIASMO) AudioBito::cantar(CHIRP_HAPPY);
+    }
+    const bool escenaLibre = BITO_JUEGOS && vigiliaNormal && !bano.activo() && !momento.activo() &&
         descanso.etapa != Descanso::SOMNOLENCIA && !Bateria::baja() &&
         reaccion == REACCION_NADA && !mensajes.actual && !animo.activo() &&
         !Merienda::escena().frutaVisible() &&
@@ -2515,7 +2623,7 @@ void loop() {
         proximaCuriosidad = ahora + esperaCuriosidad();
         proximoGesto = ahora + esperaGesto();
       }
-    } else if (escenaLibre && AudioBito::permiteAutomatico(ahora) &&
+    } else if (escenaLibre && !cancionPendiente && AudioBito::permiteAutomatico(ahora) &&
                plazoCumplido(ahora, juego.proximo)) {
       empezarJuego(ahora);
     }

@@ -9,7 +9,7 @@
 enum TipoFrase { ESPONTANEA, AFECTIVA };
 enum IntencionFrase { COMENTARIO, PEDIDO, AVISO };
 enum ContextoFrase { CUALQUIERA, SOLO_ALEGRE, SOLO_CON_SUENO, SOLO_BATERIA, SOLO_HAMBRE,
-                     SOLO_PASEO, SOLO_CANCION, SOLO_MERIENDA };
+                     SOLO_CANCION };
 enum Vocabulario { GENERAL, SALUDO, PRIMERAS, INFANTIL, MAYOR };
 
 struct Frase {
@@ -29,13 +29,13 @@ constexpr Frase FRASE_OCUPADO{"¡Ocupado!", ESPONTANEA, CUALQUIERA, GENERAL, AVI
 constexpr Frase FRASE_YA_VOY{"¡Ya voy!", ESPONTANEA, CUALQUIERA, GENERAL, AVISO};
 constexpr Frase FRASE_MANOS{"¡Me lavé las manos!", ESPONTANEA, CUALQUIERA, GENERAL, AVISO};
 
+constexpr Frase FRASE_FRUTA{"¡Qué rica fruta!", ESPONTANEA, CUALQUIERA, GENERAL, AVISO};
+
 constexpr Frase FRASES[] = {
   {"Necesito recargarme", ESPONTANEA, SOLO_BATERIA, GENERAL, AVISO},
   {"Tengo sueñito", ESPONTANEA, SOLO_CON_SUENO, GENERAL, AVISO},
   {"Tengo hambrita", ESPONTANEA, SOLO_HAMBRE, GENERAL, AVISO},
-  {"Fuimos de paseo", ESPONTANEA, SOLO_PASEO},
   {"Canté una canción", ESPONTANEA, SOLO_CANCION},
-  {"¡Qué rica fruta!", ESPONTANEA, SOLO_MERIENDA},
   {"¡Hola!", ESPONTANEA, CUALQUIERA, SALUDO},
   {"¡Mimos!", AFECTIVA, CUALQUIERA, PRIMERAS, PEDIDO},
   {"¡Upa!", AFECTIVA, CUALQUIERA, PRIMERAS, PEDIDO},
@@ -168,8 +168,7 @@ struct Mensajes {
   void actualizar(uint32_t ahora, Emocion emocion, bool ocupado, Azar azar,
                   bool conSueno = false, bool bateriaBaja = false,
                   uint8_t etapa = Vida::JUVENTUD, uint64_t edadEtapa = 0,
-                  bool conHambre = false, bool conPaseo = false,
-                  bool conCancion = false, bool conMerienda = false,
+                  bool conHambre = false, bool recienCanto = false,
                   bool permitirPedido = true) {
     if (actual) {
       if (ahora - desde >= dura) programar(ahora, azar);
@@ -192,10 +191,8 @@ struct Mensajes {
         n = 1;
         break;
       }
-      if (frase.contexto == SOLO_PASEO || frase.contexto == SOLO_CANCION ||
-          frase.contexto == SOLO_MERIENDA) {
-        if (frase.contexto == SOLO_PASEO ? !conPaseo :
-            frase.contexto == SOLO_CANCION ? !conCancion : !conMerienda) continue;
+      if (frase.contexto == SOLO_CANCION) {
+        if (!recienCanto) continue;
       } else if (etapa == Vida::NINEZ) {
         if (frase.vocabulario != SALUDO && frase.vocabulario != PRIMERAS &&
             !(frase.vocabulario == INFANTIL && edadEtapa >= Vida::NINEZ_MS / 3)) continue;

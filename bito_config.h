@@ -2,7 +2,7 @@
 
 #include <stdint.h>
 
-// BITO 1.8.5 · configuración para uso normal.
+// BITO 1.8.6 · configuración para uso normal.
 // Ajustar acá después de mirar la pantalla real.
 
 constexpr int BITO_CENTER_X = 120;
@@ -105,6 +105,8 @@ constexpr int BITO_INVENTADA_CADA = 2;
 constexpr uint32_t BITO_CANCION_CARICIA_MS = BITO_FAST_TEST ? 8000 : 45000;
 // «Canté una canción» solo se dice poco después de cantarla.
 constexpr uint32_t BITO_RECIEN_CANTO_MS = BITO_FAST_TEST ? 10000 : 120000;
+// Sin que nadie lo toque ni lo mueva durante este tiempo, duerme una siesta.
+constexpr uint32_t BITO_SIESTA_MS = BITO_FAST_TEST ? 120000 : 4UL * 3600000;
 // Emociones cortas de la niñez.
 constexpr uint32_t BITO_MOMENTO_MIN_MS = BITO_FAST_TEST ? 6000 : 8UL * 60000;
 constexpr uint32_t BITO_MOMENTO_MAX_MS = BITO_FAST_TEST ? 12000 : 16UL * 60000;

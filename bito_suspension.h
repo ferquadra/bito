@@ -7,7 +7,9 @@ namespace Suspension {
   void probarMovimiento();
   void atenderPrueba();
   void terminarPrueba();
-  bool dormir(uint64_t esperaUs, int mas, int menos);
+  // De noche solo despierta una sacudida. Con táctil (siesta), también un toque,
+  // un botón o cualquier movimiento.
+  bool dormir(uint64_t esperaUs, int mas, int menos, int tactil = -1);
   void prepararVigilia();
   bool leerMg(int mg[3]);
   void informar();

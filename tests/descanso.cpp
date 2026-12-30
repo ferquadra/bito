@@ -53,4 +53,34 @@ int main() {
   assert(d.regresoMs(t + 28000) == 3000);
   assert(d.actualizar(28800, t + 29000, false) && !d.regresoMs(t + 29000));
   assert(!d.dormido() && !d.vigilia && !d.despertando && d.conLuz(t + 40000));
+
+  // Siesta: vence a las cuatro horas del último contacto, también cruzando millis().
+  Descanso s;
+  t = UINT32_MAX - 5000;
+  s.actualizar(28800, t, true);
+  assert(!s.tocaSiesta(t + BITO_SIESTA_MS - 1) && s.tocaSiesta(t + BITO_SIESTA_MS));
+  s.contacto(t + 1000);
+  assert(!s.tocaSiesta(t + BITO_SIESTA_MS) && s.tocaSiesta(t + 1000 + BITO_SIESTA_MS));
+  t += 1000 + BITO_SIESTA_MS;
+  // Un contacto durante el cabeceo la cancela y da otras cuatro horas.
+  s.empezarCabeceo(t);
+  assert(!s.regresoMs(t + 2000) && s.regresoMs(t + 4000) == 2000 && !s.dormirse(t + 6999));
+  s.contacto(t + 6999);
+  assert(!s.dormirse(t + 7000) && !s.dormido() && !s.tocaSiesta(t + 7000));
+  t += 6999 + BITO_SIESTA_MS;
+  assert(s.tocaSiesta(t));
+  s.empezarCabeceo(t);
+  t += 7000;
+  assert(s.dormirse(t) && s.dormido() && s.conLuz(t) && !s.conLuz(t + 45000));
+  // Cambiar de etapa de día no la corta. De noche sigue a oscuras.
+  assert(!s.actualizar(72000, t + 50000, false) && s.siesta && s.etapa == Descanso::CALMA);
+  assert(!s.conLuz(t + 50000));
+  Descanso n = s;
+  assert(n.actualizar(79200, t + 60000, false) && !n.siesta && n.dormido() && !n.conLuz(t + 60000));
+  assert(n.actualizar(28800, t + 70000, false) && n.despertando && !n.tocaSiesta(t + 80000));
+  assert(s.despertarSiesta(t + 60000) && !s.dormido() && s.despertando && s.conLuz(t + 60000));
+  assert(!s.despertarSiesta(t + 60001));
+  assert(!s.tocaSiesta(t + 60000 + BITO_SIESTA_MS - 1));
+  assert(Descanso::esperaSiestaUs(43200, 0) == 36000000000ULL);
+  assert(!Descanso::esperaSiestaUs(79200, 0) && !Descanso::esperaSiestaUs(-1, 0));
 }

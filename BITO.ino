@@ -1,4 +1,4 @@
-// BITO 1.8.5 · mascota virtual | Waveshare ESP32-C6-Touch-LCD-1.54
+// BITO 1.8.6 · mascota virtual | Waveshare ESP32-C6-Touch-LCD-1.54
 // Vida autónoma, interacción táctil, mensajes y canto local.
 // Hall permanece intacto en ~/ESP32/Hall/. Sin red, captura ni microSD.
 
@@ -27,6 +27,7 @@
 #include "bito_mensajes.h"
 #include "bito_audio.h"
 #include "bito_merienda.h"
+#include "bito_movimiento.h"
 #include "bito_paseo.h"
 #include "bito_recuerdos.h"
 #include "bito_carga.h"
@@ -67,6 +68,8 @@ uint32_t cancionEn = 0, cantoCompletoEn = 0;
 float corrimiento = 0.f;
 PuntoToque inicioPantalla{};
 Paseo::Estado paseo;
+Quietud quietud;
+bool saludoPendiente = false;  // «¡Volviste!» después de la siesta
 Cinta::Vista cinta;
 uint32_t celebraCargaHasta = 0;
 bool cartelConCinta = false;
@@ -384,7 +387,7 @@ bool chipTouchConocido(uint8_t id) {
 
 bool iniciarTouch() {
   Wire.begin(SDA_I2C, SCL_I2C);
-  pinMode(INT_TOUCH, INPUT);
+  pinMode(INT_TOUCH, INPUT_PULLUP);
   delay(50);
 
   uint8_t id = 0;
@@ -663,7 +666,7 @@ bool banoLibre(uint32_t ahora) {
          !juegoPendienteToque && Merienda::escena().fase == Merienda::CALMA && !mensajes.actual &&
          reaccion == REACCION_NADA && !toqueAbajoAntes && !enTransicion && !saltando && !saltosRestantes &&
          gesto == GESTO_NADA && !animo.activo() && !momento.activo() && !cancionPendiente &&
-         !paseo.enRegreso(ahora) &&
+         !paseo.enRegreso(ahora) && !descanso.cabeceando && !saludoPendiente &&
          !(celebraCargaHasta && ahora < celebraCargaHasta) && AudioBito::permiteAutomatico(ahora);
 }
 
@@ -715,7 +718,7 @@ void atenderSerial(uint32_t ahora) {
                     unsigned(animo.transcurrido), ensayoPensativo, felicidad);
       Serial.printf("escala=%u oro=%u creciendo=%d\n", unsigned(crecimiento.escala),
                     unsigned(crecimiento.oro), crecimiento.activo);
-      Serial.printf("BITO 1.8.5 ms=%u cuadros=%u max_ms=%u heap=%u min=%u bloque=%u "
+      Serial.printf("BITO 1.8.6 ms=%u cuadros=%u max_ms=%u heap=%u min=%u bloque=%u "
                     "touch=%d audio=%d carteles=%u visible=%d cantos_idle=%u rapido=%d juegos=%d\n",
                     unsigned(ahora), unsigned(cuadros), unsigned(intervaloMaximo),
                     unsigned(ESP.getFreeHeap()), unsigned(ESP.getMinFreeHeap()),
@@ -731,6 +734,9 @@ void atenderSerial(uint32_t ahora) {
                     unsigned(cantidadInventadas), taller.candidatas, unsigned(bano.fase), bano.hecho,
                     bano.momento);
       Serial.printf("momento=%u cancion_pendiente=%d\n", unsigned(momento.tipo), cancionPendiente);
+      Serial.printf("siesta=%d cabeceo=%d sin_contacto_s=%u limite_s=%u\n", descanso.siesta,
+                    descanso.cabeceando, unsigned((ahora - descanso.ultimoContacto) / 1000),
+                    unsigned(BITO_SIESTA_MS / 1000));
       Serial.printf("rutina=%d luz=%d despertar=%d vigilia=%d ", int(descanso.etapa), digitalRead(LUZ),
                     descanso.despertando, descanso.vigilia);
       Serial.printf("segundos_dia=%d ajuste=%d sonido=%d PA=%d\n", segundosLocales,
@@ -765,6 +771,17 @@ void atenderSerial(uint32_t ahora) {
         momento.empezar(ahora, Momentos::Tipo(momento.ultimo % Momentos::TIPOS + 1));
         Serial.printf("Momento %u\n", unsigned(momento.tipo));
       } else Serial.println("Momento: ahora no se puede");
+      continue;
+    }
+    // Siesta de prueba, aunque esté enchufado. Al suspender se corta el USB.
+    if (c == '#') {
+      if (editor.abierto() || descanso.dormido() || descanso.vigilia || descanso.cabeceando ||
+          Vida::estado().etapa == Vida::HUEVO || nacimiento.presentando || bano.activo() || juego.activo()) {
+        Serial.println("Siesta: ahora no se puede");
+        continue;
+      }
+      empezarSiesta(ahora);
+      Serial.println("Siesta de prueba");
       continue;
     }
     if (c == 'z') {
@@ -847,6 +864,51 @@ void empezarJuego(uint32_t ahora) {
   AudioBito::cantar(CHIRP_HAPPY, true);
 }
 
+// Todo contacto o movimiento posterga la siesta. Devuelve true si lo despertó.
+bool registrarContacto(uint32_t ahora) {
+  if (descanso.despertarSiesta(ahora)) {
+    cambiarRutina(ahora, false, true);
+    // El dedo que lo despierta no es una caricia: esperar a que se levante.
+    consumirContacto = toqueAbajoAntes = true;
+    toqueSoltarCuenta = 0;
+    saludoPendiente = true;
+    return true;
+  }
+  if (descanso.cabeceando && mensajes.actual == &FRASE_SIESTA) mensajes.ocultar(ahora, azarEntre);
+  descanso.contacto(ahora);
+  return false;
+}
+
+// Decide la siesta con BITO libre y saluda cuando termina de estirarse.
+void atenderSiesta(uint32_t ahora) {
+  if (saludoPendiente && !descanso.despertando && !mensajes.actual && reaccion == REACCION_NADA) {
+    saludoPendiente = false;
+    mensajes.pedirExacta(FRASE_VOLVISTE, ahora, Carga::visible(), 6000);
+    if (sonidoPermitido && !Bateria::baja()) AudioBito::cantar(CHIRP_HAPPY, true);
+  }
+  // Enchufado no hace falta ahorrar.
+  if (Carga::visible() || Carga::detector().usb) {
+    if (!descanso.cabeceando) descanso.contacto(ahora);
+    return;
+  }
+  if (!descanso.tocaSiesta(ahora) || modoDemo || bano.activo() || juego.activo() || momento.activo() ||
+      mensajes.actual || reaccion != REACCION_NADA || crecimiento.activo || cancionPendiente ||
+      Merienda::escena().fase == Merienda::COMIDA || digitalRead(BITO_PA_CTRL))
+    return;
+  empezarSiesta(ahora);
+}
+
+void empezarSiesta(uint32_t ahora) {
+  descanso.empezarCabeceo(ahora);
+  reprogramarEscena(ahora);
+  programarJuego(ahora);
+  momento.programar(ahora, azarEntre);
+  juegoPendienteToque = false;
+  curiosidad = CUR_NADA;
+  miradaPedidoX = miradaPedidoY = tiltPedido = 0.f;
+  mensajes.pedirExacta(FRASE_SIESTA, ahora, Carga::visible(), Descanso::CABECEO_MS + 1000);
+}
+
 void actualizarToque(uint32_t ahora) {
   if (editor.abierto() && !touchListo) return;
   if (modoDemo) {
@@ -862,6 +924,7 @@ void actualizarToque(uint32_t ahora) {
   int x = 0, y = 0;
   bool abajo = false;
   if (!leerToque(x, y, abajo)) return;
+  if (abajo && registrarContacto(ahora)) return;
 
   if (abajo && !toqueAbajoAntes && juego.activo()) {
     // Aunque el roce no sea un gesto, el próximo juego espera un plazo nuevo.
@@ -2339,6 +2402,10 @@ void cambiarRutina(uint32_t ahora, bool ajuste, bool dormia) {
     poseJuego = {};
     juegoPendienteToque = false;
     bano.cancelar();
+    // Si despierta al mediodía sin haber ido, que elija otro momento.
+    if (!bano.hecho) bano.momento = -1;
+    saludoPendiente = false;
+    quietud.olvidar();
     momento.programar(ahora, azarEntre);
     cancionPendiente = false;
     compania.salirVigilia();
@@ -2424,7 +2491,7 @@ void actualizarNacimiento(uint32_t ahora, bool nacio, bool editando) {
 void actualizarCrecimiento(uint32_t ahora) {
   const auto &f = Vida::estado();
   const bool visible = !editor.abierto() && segundosLocales >= 0 && !bano.activo() &&
-                       descanso.etapa != Descanso::NOCHE && !descanso.despertando;
+                       descanso.etapa != Descanso::NOCHE && !descanso.siesta && !descanso.despertando;
   const int previo = crecimiento.oro;
   if (crecimiento.actualizar(ahora, f.etapa, f.transformacionPendiente(), visible))
     Vida::presentada();
@@ -2455,6 +2522,9 @@ void loop() {
   if (segundosLocales < 0) reloj.marca = 0;
   editor.actualizar(ahora, digitalRead(BOTON_MAS) == LOW, digitalRead(BOTON_MENOS) == LOW,
                     toqueAbajoAntes, segundosLocales);
+  // Los botones y el ajuste de hora también cuentan como contacto.
+  if (editor.abierto() || digitalRead(BOTON_MAS) == LOW || digitalRead(BOTON_MENOS) == LOW)
+    registrarContacto(ahora);
   // Dar prioridad al último contacto antes de decidir si vence la vigilia.
   const bool toqueAtendido = editor.abierto() || descanso.vigilia;
   if (toqueAtendido && !nacio) actualizarToque(ahora);
@@ -2467,8 +2537,10 @@ void loop() {
   // durante la suspensión o la comprobación del movimiento.
   if (validarDespertar) {
     validarDespertar = false;
-    if (!editor.abierto() && descanso.agitar(ahora)) cambiarRutina(ahora, false, true);
+    if (descanso.siesta) registrarContacto(ahora);
+    else if (!editor.abierto() && descanso.agitar(ahora)) cambiarRutina(ahora, false, true);
   }
+  if (!editor.abierto() && descanso.dormirse(ahora)) cambiarRutina(ahora, false, false);
   sonidoPermitido = permitir;
   AudioBito::actualizar(ahora);
   actualizarNacimiento(ahora, nacio, editando);
@@ -2480,7 +2552,7 @@ void loop() {
       const bool libre = reaccion == REACCION_NADA && !saltando && !enTransicion &&
                          !animo.activo() && gesto == GESTO_NADA &&
                          !bano.activo() && !momento.activo() && !cancionPendiente &&
-                         AudioBito::permiteAutomatico(ahora);
+                         !descanso.cabeceando && !saludoPendiente && AudioBito::permiteAutomatico(ahora);
       const Merienda::Fase previa = Merienda::escena().fase;
       Merienda::mutableEscena().actualizar(ahora, Vida::estado().actividadMs, Vida::estado().etapa, libre);
       if (previa != Merienda::CRECE && Merienda::escena().fase == Merienda::CRECE) {
@@ -2509,10 +2581,15 @@ void loop() {
       Merienda::guardarAvisos();
     }
   }
-  if (!descanso.dormido() && Vida::estado().etapa != Vida::HUEVO) {
+  if ((!descanso.dormido() || (descanso.siesta && descanso.conLuz(ahora))) &&
+      Vida::estado().etapa != Vida::HUEVO) {
     Suspension::prepararVigilia();
     int mg[3];
-    if (Suspension::leerMg(mg)) paseo.medir(ahora, mg[0], mg[1], mg[2]);
+    if (Suspension::leerMg(mg)) {
+      if (!descanso.dormido()) paseo.medir(ahora, mg[0], mg[1], mg[2]);
+      // El parlante puede vibrar: mientras suena no se mide.
+      if (!digitalRead(BITO_PA_CTRL) && quietud.medir(ahora, mg)) registrarContacto(ahora);
+    }
     if (paseo.regresoNuevo) {
       Recuerdos::anotar(Recuerdos::PASEO);
       ajustarFelicidad(6);
@@ -2545,13 +2622,16 @@ void loop() {
       const int64_t sistema = sistemaMs();
       const int segundos = reloj.segundoDelDia(sistema);
       if (segundos < 0) return;
-      const uint64_t espera = Descanso::esperaUs(segundos, int((sistema - reloj.referenciaMs) % 1000));
+      const int fraccion = int((sistema - reloj.referenciaMs) % 1000);
+      const uint64_t espera = descanso.siesta ? Descanso::esperaSiestaUs(segundos, fraccion)
+                                              : Descanso::esperaUs(segundos, fraccion);
       if (espera < 100000) {
         delay(1);
         return;
       }
       refrescoCompleto = true;
-      validarDespertar = Suspension::dormir(espera, BOTON_MAS, BOTON_MENOS);
+      validarDespertar = Suspension::dormir(espera, BOTON_MAS, BOTON_MENOS,
+                                            descanso.siesta ? INT_TOUCH : -1);
     } else if (ahora - ultimoCuadro >= CUADRO_MS) {
       ultimoCuadro = ahora;
       const uint32_t dt = ahora - descanso.desde;
@@ -2591,6 +2671,7 @@ void loop() {
       compania.entrarVigilia(Vida::estado().actividadMs, ahora, azarEntre);
     if (vigiliaNormal) compania.actualizar(Vida::estado().actividadMs);
     atenderCambioModo(ahora);
+    if (vigiliaNormal) atenderSiesta(ahora);
     if (vigiliaNormal && bano.actualizar(ahora, segundosLocales, banoLibre(ahora), azarEntre))
       atenderBano(ahora);
     // Un contacto, una planta o un cartel lo terminan sin apuro.
@@ -2601,7 +2682,7 @@ void loop() {
       if (momento.tipo == Momentos::SORPRESA) AudioBito::cantar(CHIRP_CURIOUS);
       if (momento.tipo == Momentos::ENTUSIASMO) AudioBito::cantar(CHIRP_HAPPY);
     }
-    const bool escenaLibre = BITO_JUEGOS && vigiliaNormal && !bano.activo() && !momento.activo() &&
+    const bool escenaLibre = BITO_JUEGOS && vigiliaNormal && !descanso.cabeceando && !saludoPendiente && !bano.activo() && !momento.activo() &&
         descanso.etapa != Descanso::SOMNOLENCIA && !Bateria::baja() &&
         reaccion == REACCION_NADA && !mensajes.actual && !animo.activo() &&
         !Merienda::escena().frutaVisible() &&

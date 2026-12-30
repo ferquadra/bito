@@ -29,6 +29,8 @@ constexpr Frase FRASE_OCUPADO{"¡Ocupado!", ESPONTANEA, CUALQUIERA, GENERAL, AVI
 constexpr Frase FRASE_YA_VOY{"¡Ya voy!", ESPONTANEA, CUALQUIERA, GENERAL, AVISO};
 constexpr Frase FRASE_MANOS{"¡Me lavé las manos!", ESPONTANEA, CUALQUIERA, GENERAL, AVISO};
 
+constexpr Frase FRASE_SIESTA{"Me hago una siestita", ESPONTANEA, CUALQUIERA, GENERAL, AVISO};
+constexpr Frase FRASE_VOLVISTE{"¡Volviste!", AFECTIVA, CUALQUIERA, GENERAL, AVISO};
 constexpr Frase FRASE_FRUTA{"¡Qué rica fruta!", ESPONTANEA, CUALQUIERA, GENERAL, AVISO};
 
 constexpr Frase FRASES[] = {

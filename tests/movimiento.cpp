@@ -20,4 +20,24 @@ int main() {
     }
     assert(aceptado);
   }
+
+  // Quietud: apoyado, inclinado y con ruido no hay movimiento.
+  Quietud q;
+  uint32_t t = UINT32_MAX - 2000;
+  int mg[3] = {700, 10, -710};
+  for (int i = 0; i < 1000; ++i, t += 40) {
+    mg[1] = i % 7 * 5;
+    assert(!q.medir(t, mg));
+  }
+  int golpe[3] = {1200, 10, -710};
+  assert(!q.medir(t, golpe));
+  assert(!q.medir(t += 40, mg));
+  // Un giro lento también cuenta.
+  bool movido = false;
+  for (int i = 0; i < 100 && !movido; ++i) {
+    mg[0] -= 6;
+    movido = q.medir(t += 40, mg);
+  }
+  assert(movido);
+  assert(!q.medir(t += 40, mg));
 }

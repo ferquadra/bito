@@ -22,6 +22,7 @@ bool armada = false, prueba = false, midiendo = false;
 uint32_t inicioPrueba = 0;
 uint32_t ciclos = 0, aceptadas = 0, descartadas = 0, errores = 0;
 int ultimaCausa = 0;
+const char *despertoPor = "nada";
 
 bool escribir(uint8_t reg, uint8_t valor) {
   return i2cEscribir(QMI, reg, valor);
@@ -219,7 +220,9 @@ void atenderPrueba() {
   }
 }
 
-bool dormir(uint64_t esperaUs, int mas, int menos) {
+bool dormir(uint64_t esperaUs, int mas, int menos, int tactil) {
+  const bool siesta = tactil >= 0;
+  const gpio_num_t t = gpio_num_t(siesta ? tactil : 0);
   const int64_t inicio = esp_timer_get_time();
   if (!digitalRead(mas) || !digitalRead(menos) || !AudioBito::pausar()) {
     delay(5);
@@ -240,12 +243,21 @@ bool dormir(uint64_t esperaUs, int mas, int menos) {
                gpio_wakeup_enable(b, GPIO_INTR_LOW_LEVEL) == ESP_OK &&
                esp_sleep_enable_gpio_wakeup() == ESP_OK &&
                esp_sleep_enable_timer_wakeup(uint64_t(restante)) == ESP_OK;
+  if (siesta && listo) {
+    // El CST816 avisa con pulsos bajos. Conservar el pin como entrada al dormir.
+    gpio_sleep_sel_dis(t);
+    if (gpio_wakeup_enable(t, GPIO_INTR_LOW_LEVEL) != ESP_OK) {
+      ++errores;
+      Serial.println("El tactil no admite despertar; quedan movimiento y botones");
+    }
+  }
   if (movimiento && gpio_wakeup_enable(INT_IMU, GPIO_INTR_HIGH_LEVEL) != ESP_OK)
     fallo("GPIO10 no admite despertar");
   const esp_err_t resultado = listo ? esp_light_sleep_start() : ESP_FAIL;
   ultimaCausa = resultado == ESP_OK ? int(esp_sleep_get_wakeup_cause()) : -1;
   gpio_wakeup_disable(a);
   gpio_wakeup_disable(b);
+  if (siesta) gpio_wakeup_disable(t);
   if (movimiento) gpio_wakeup_disable(INT_IMU);
   esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
   esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
@@ -255,6 +267,14 @@ bool dormir(uint64_t esperaUs, int mas, int menos) {
   if (Bateria::bloqueada()) {
     apagar();
     return false;
+  }
+  if (siesta && resultado == ESP_OK && ultimaCausa == int(ESP_SLEEP_WAKEUP_GPIO)) {
+    // El pulso del táctil dura cerca de 1 ms: al volver ya pasó. Si no fueron
+    // los botones ni el movimiento, fue la pantalla.
+    const bool boton = !digitalRead(mas) || !digitalRead(menos);
+    despertoPor = boton ? "boton" : armada && digitalRead(INT_IMU) ? "movimiento" : "pantalla";
+    apagar();
+    return true;
   }
   const bool gesto = armada && digitalRead(INT_IMU) && digitalRead(mas) && digitalRead(menos);
   if (gesto) return validar();
@@ -277,8 +297,8 @@ bool leerMg(int mg[3]) {
 }
 
 void informar() {
-  Serial.printf("imu_int=%d gpio10=%d prueba=%d ciclos=%u causa=%d agitaciones=%u descartes=%u errores=%u\n",
+  Serial.printf("imu_int=%d gpio10=%d prueba=%d ciclos=%u causa=%d agitaciones=%u descartes=%u errores=%u desperto=%s\n",
                 salida, digitalRead(INT_IMU), prueba, unsigned(ciclos), ultimaCausa,
-                unsigned(aceptadas), unsigned(descartadas), unsigned(errores));
+                unsigned(aceptadas), unsigned(descartadas), unsigned(errores), despertoPor);
 }
 }  // namespace Suspension

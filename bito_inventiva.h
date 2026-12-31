@@ -19,7 +19,8 @@ constexpr int GRADOS = 10, FRASE_MAX = 10, CANDIDATAS = 60, INTENTOS = 60, NOTAS
 // Do5 a mi6, en semitonos desde do.
 constexpr int SEMITONO[GRADOS] = {0, 2, 4, 5, 7, 9, 11, 12, 14, 16};
 constexpr int TONO_MIN = -3, TONO_MAX = 3;
-constexpr int HZ[24] = {440, 466, 494, 523, 554, 587, 622, 659, 698, 740, 784, 831,
+// No llamarla HZ: en la placa ese nombre es una macro del sistema.
+constexpr int FRECUENCIAS[24] = {440, 466, 494, 523, 554, 587, 622, 659, 698, 740, 784, 831,
                         880, 932, 988, 1047, 1109, 1175, 1245, 1319, 1397, 1480, 1568, 1661};
 
 struct Nota { uint8_t grado, corcheas, alza; };
@@ -263,7 +264,7 @@ inline void interpretar(const Estilo &e, const Pieza &p, Melodia &m) {
       if (aire > tope) aire = tope;
       if (aire < 16) aire = 16;
       const bool fuerte = pos % (e.compas * 2) == 0;
-      const int hz = HZ[altura(n) + e.tono - TONO_MIN];
+      const int hz = FRECUENCIAS[altura(n) + e.tono - TONO_MIN];
       const int fuerza = fuerte ? 8100 : *c == 'B' ? 7300 : 6900;
       m.notas[m.cantidad++] = {hz - hz / 80, hz + hz / 100, total - aire, aire, fuerza};
       pos += n.corcheas;

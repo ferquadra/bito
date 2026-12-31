@@ -19,4 +19,6 @@ Fer pidió que el menú funcione siempre, también de noche. En la 1.9.0 no se a
 - Pasaron los veintinueve ejecutables locales, en uso normal y en ensayo.
 - Con el `loop()` real: cantar a las 2, abrir sin elegir a las 3, regalo y tormenta a las 23:30, libro a las 4, planta a la 1, tormenta que cruza las 22 y canción que termina antes de las 8. Siempre volvió a dormirse.
 
+- Compila y enlaza completo con el core oficial 3.3.5 para ESP32-C6 y Adafruit GFX. La tabla `HZ` de `bito_inventiva.h` ahora se llama `FRECUENCIAS`: chocaba con una macro del sistema.
+
 Pendiente en la placa: probar el «-» con el chip suspendido. No cambian ficha de vida, claves NVS ni particiones.

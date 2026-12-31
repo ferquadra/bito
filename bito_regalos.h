@@ -14,7 +14,8 @@ using Objetos::Punto;
 using Objetos::Tela;
 using Azar = uint32_t (*)(uint32_t, uint32_t);
 
-enum Tipo : uint8_t { PEON, CABALLITO, AUTITO, BARQUITO, CORAZON, ESTRELLA, TIPOS };
+enum Tipo : uint8_t { PEON, CABALLITO, AUTITO, BARQUITO, CORAZON, ESTRELLA,
+                      ASTRONAUTA, CARAMELO, NAVE, COHETE, TIPOS };
 enum Fase : uint8_t { NADA, CAE, TIEMBLA, ABRE, MUESTRA, GUARDA };
 enum Suceso : uint8_t { NINGUNO, TOCA_PISO, SE_ABRE, AGRADECE, GUARDADO };
 
@@ -271,6 +272,94 @@ inline void estrella(Tela &g, const Marco &m) {
   redondo(g, m, -4.5f, -4, 2.6f, 2, 0xFFF3C4);
 }
 
+inline void astronauta(Tela &g, const Marco &m) {
+  // Mochila, piernas, brazos, cuerpo y casco con visor.
+  const Punto mochila[] = {{-13, -5}, {13, -5}, {13, 11}, {-13, 11}};
+  trazo(g, m, mochila, 4, 0x8FA3B3);
+  for (int l = -1; l <= 1; l += 2) {
+    const float s = float(l);
+    redondo(g, m, s * 14.f, 1.f, 4.6f, 6.4f, 0xCBD8E2);
+    redondo(g, m, s * 15.6f, 6.4f, 3.4f, 3.4f, 0xF2914B);
+    redondo(g, m, s * 5.4f, 15.f, 5.2f, 6.f, 0xDCE6ED);
+    redondo(g, m, s * 5.8f, 19.4f, 5.6f, 2.8f, 0xF2914B);
+  }
+  redondo(g, m, 0, 4, 11.4f, 11.f, 0xF4F8FB);
+  const Punto panel[] = {{-5.5f, 3}, {5.5f, 3}, {5.5f, 10}, {-5.5f, 10}};
+  trazo(g, m, panel, 4, 0xB9C8D4);
+  redondo(g, m, -2.6f, 6.4f, 1.7f, 1.7f, 0xE4555F);
+  redondo(g, m, 2.6f, 6.4f, 1.7f, 1.7f, 0x4DB56C);
+  redondo(g, m, 0, -10, 13.6f, 12.6f, 0xCBD8E2);
+  redondo(g, m, 0, -10.6f, 12.4f, 11.4f, 0xFFFFFF);
+  redondo(g, m, 0, -9.6f, 9.6f, 7.8f, 0xE5A424);
+  redondo(g, m, 0, -9.6f, 8.4f, 6.6f, 0x20435C);
+  redondo(g, m, -3.4f, -12, 2.8f, 1.7f, 0x9FD4F2);
+}
+
+inline void caramelo(Tela &g, const Marco &m) {
+  // Envoltorio retorcido a los costados y rayas en espiral.
+  for (int l = -1; l <= 1; l += 2) {
+    const float s = float(l);
+    const Punto lazo[] = {{s * 10, 0}, {s * 24, -11}, {s * 21, -4}, {s * 25, 0}, {s * 21, 4}, {s * 24, 11}};
+    const Punto pliegue[] = {{s * 10, 0}, {s * 21, -4}, {s * 25, 0}, {s * 21, 4}};
+    trazo(g, m, lazo, 6, 0xE8549A);
+    trazo(g, m, pliegue, 4, 0xFF94C2);
+  }
+  redondo(g, m, 0, 0, 14.4f, 14.4f, 0xC93B80);
+  redondo(g, m, 0, 0, 13, 13, 0xFF7DB4);
+  for (int i = 0; i < 4; ++i) {
+    // Cada raya es una medialuna que gira alrededor del centro.
+    const float a = float(i) * float(M_PI) / 2.f + 0.3f;
+    Punto r[9];
+    for (int k = 0; k < 5; ++k) {
+      const float d = 13.f * float(k) / 4.f, g1 = a + 0.075f * d, g2 = g1 + 0.62f;
+      r[k] = {d * cosf(g1), d * sinf(g1)};
+      if (k) r[9 - k] = {d * cosf(g2), d * sinf(g2)};
+    }
+    trazo(g, m, r, 9, 0xFFF3F8);
+  }
+  redondo(g, m, -5, -7, 3.2f, 2.1f, 0xFFFFFF);
+}
+
+inline void nave(Tela &g, const Marco &m) {
+  // Plato volador con cúpula y un pasajero verde.
+  const Punto luz[] = {{-8, 7}, {8, 7}, {15, 22}, {-15, 22}};
+  Objetos::forma(g, m, luz, 4, Objetos::color(0xC9F27B), 0.55f);
+  redondo(g, m, 0, -6, 12.6f, 13, 0x5FAFD0);
+  redondo(g, m, 0, -6, 11, 11.4f, 0xBFEAF7);
+  redondo(g, m, 0, -5, 6.4f, 7, 0x6CC24A);
+  redondo(g, m, -2.6f, -6, 1.9f, 2.7f, 0x1D2B22);
+  redondo(g, m, 2.6f, -6, 1.9f, 2.7f, 0x1D2B22);
+  redondo(g, m, -5.4f, -13, 2.6f, 1.6f, 0xFFFFFF);
+  redondo(g, m, 0, 5, 24, 8.6f, 0x6A4FB0);
+  redondo(g, m, 0, 3, 23, 6.8f, 0x9A7FE0);
+  redondo(g, m, 0, 1, 14, 3, 0xBBA6F2);
+  static const uint32_t LUCES[4] = {0xFFD95C, 0xFF7B7B, 0x7BE08A, 0xFFD95C};
+  for (int i = 0; i < 4; ++i) redondo(g, m, -15.f + 10.f * float(i), i == 0 || i == 3 ? 5.6f : 7.8f, 2.4f, 2.2f, LUCES[i]);
+}
+
+inline void cohete(Tela &g, const Marco &m) {
+  const Punto fuego[] = {{-6, 12}, {6, 12}, {3.4f, 19}, {0, 26}, {-3.4f, 19}};
+  const Punto llama[] = {{-3, 12}, {3, 12}, {0, 20}};
+  trazo(g, m, fuego, 5, 0xFF9A3C);
+  trazo(g, m, llama, 3, 0xFFE27A);
+  const Punto alaI[] = {{-7, 0}, {-15, 9}, {-15, 16}, {-7, 11}}, alaD[] = {{7, 0}, {15, 9}, {15, 16}, {7, 11}};
+  trazo(g, m, alaI, 4, 0xE4555F);
+  trazo(g, m, alaD, 4, 0xC2404C);
+  const Punto cuerpo[] = {{0, -25}, {4.5f, -19}, {7.6f, -11}, {8.4f, -2}, {7, 13}, {-7, 13}, {-8.4f, -2}, {-7.6f, -11}, {-4.5f, -19}};
+  const Punto lado[] = {{0, -25}, {4.5f, -19}, {7.6f, -11}, {8.4f, -2}, {7, 13}, {2.6f, 13}, {3.4f, -4}};
+  trazo(g, m, cuerpo, 9, 0xF6FAFC);
+  trazo(g, m, lado, 7, 0xC6D3DD);
+  const Punto punta[] = {{0, -25}, {4.5f, -19}, {6.4f, -14.5f}, {-6.4f, -14.5f}, {-4.5f, -19}};
+  trazo(g, m, punta, 5, 0xE4555F);
+  redondo(g, m, 0, -5.5f, 5, 5, 0x3C5A6E);
+  redondo(g, m, 0, -5.5f, 3.6f, 3.6f, 0x7FCBF0);
+  redondo(g, m, -1.2f, -6.8f, 1.2f, 1, 0xFFFFFF);
+  const Punto franja[] = {{-7.6f, 6}, {7.6f, 6}, {7.3f, 9}, {-7.3f, 9}};
+  trazo(g, m, franja, 4, 0x3E7FC0);
+  const Punto aleta[] = {{-1.6f, 6}, {1.6f, 6}, {1.6f, 17}, {-1.6f, 17}};
+  trazo(g, m, aleta, 4, 0xE4555F);
+}
+
 inline void icono(Tela &g, Tipo t, float x, float y, float giro, float talla) {
   if (talla <= 0.05f) return;
   const Marco m(x, y, giro, talla, talla);
@@ -280,7 +369,60 @@ inline void icono(Tela &g, Tipo t, float x, float y, float giro, float talla) {
   else if (t == BARQUITO) barquito(g, m);
   else if (t == CORAZON) corazon(g, m);
   else if (t == ESTRELLA) estrella(g, m);
+  else if (t == ASTRONAUTA) astronauta(g, m);
+  else if (t == CARAMELO) caramelo(g, m);
+  else if (t == NAVE) nave(g, m);
+  else if (t == COHETE) cohete(g, m);
 }
+
+// Sombra difusa con la forma del regalo, para separarlo de la panza clara. La
+// silueta se calcula una vez por regalo.
+struct Silueta {
+  static constexpr int LADO = 60, PASO = 2;  // a media resolución alcanza: es difusa
+  static constexpr int N = LADO / PASO;
+  uint8_t alfa[N][N] = {};
+  int clave = -1;
+
+  void preparar(Tipo t, float talla) {
+    const int nueva = int(t) * 1000 + int(talla * 100.f);
+    if (nueva == clave) return;
+    clave = nueva;
+    static uint16_t dibujo[N * N];
+    static uint8_t otra[N][N];
+    for (auto &p : dibujo) p = 0x0821;  // un tono que ningún regalo usa
+    Tela g{dibujo, N, N, 0};
+    icono(g, t, float(N) / 2.f, float(N) / 2.f, 0.f, talla / float(PASO));
+    for (int y = 0; y < N; ++y) for (int x = 0; x < N; ++x) alfa[y][x] = dibujo[y * N + x] == 0x0821 ? 0 : 60;
+    // Dos pasadas de promedio la ablandan.
+    for (int vuelta = 0; vuelta < 2; ++vuelta) {
+      for (int y = 0; y < N; ++y) for (int x = 0; x < N; ++x) {
+        int suma = 0;
+        for (int j = -1; j <= 1; ++j) for (int i = -1; i <= 1; ++i)
+          if (y + j >= 0 && y + j < N && x + i >= 0 && x + i < N) suma += alfa[y + j][x + i];
+        otra[y][x] = uint8_t(suma / 9);
+      }
+      for (int y = 0; y < N; ++y) for (int x = 0; x < N; ++x) alfa[y][x] = otra[y][x];
+    }
+  }
+  void mostrar(Tela &g, float x, float y, float fuerza) const {
+    const uint16_t tinta = Objetos::color(0x2A2140);
+    const int x0 = int(x) - LADO / 2 + 3, y0 = int(y) - LADO / 2 + 4, k = int(fuerza * 64.f);
+    for (int j = 0; j < LADO; ++j) {
+      const int fila = y0 + j - g.origenY;
+      if (fila < 0 || fila >= g.alto) continue;
+      uint16_t *l = g.pixeles + fila * g.ancho;
+      for (int i = 0; i < LADO; ++i) {
+        const int px = x0 + i;
+        if (px < 0 || px >= g.ancho) continue;
+        // Entre celdas, el promedio de las vecinas evita los escalones.
+        const int a = j / PASO, b = i / PASO, a2 = (j + 1) / PASO, b2 = (i + 1) / PASO;
+        const int s = alfa[a][b] + alfa[a2 < N ? a2 : a][b] + alfa[a][b2 < N ? b2 : b] +
+                      alfa[a2 < N ? a2 : a][b2 < N ? b2 : b];
+        if (s > 3) l[px] = Objetos::mezcla(l[px], tinta, s * k / 256);
+      }
+    }
+  }
+};
 
 // Líneas de colores que salen de atrás de BITO. Se mueven, no destellan.
 inline void lineas(Tela &g, const Estado &e, uint32_t ahora, float cx, float cy) {
@@ -306,7 +448,8 @@ inline void lineas(Tela &g, const Estado &e, uint32_t ahora, float cx, float cy)
 }
 
 // El regalo, delante de BITO, y las chispas cuando lo guarda.
-inline void dibujar(Tela &g, const Estado &e, uint32_t ahora, float mx, float my, uint16_t sombra) {
+inline void dibujar(Tela &g, const Estado &e, uint32_t ahora, float mx, float my, uint16_t sombra,
+                    Silueta *silueta = nullptr) {
   if (!e.activo()) return;
   float x, y, giro, talla;
   e.lugar(ahora, mx, my, x, y, giro, talla);
@@ -329,8 +472,16 @@ inline void dibujar(Tela &g, const Estado &e, uint32_t ahora, float mx, float my
     if (vuela < 1.f)
       tapa(g, Marco(e.piso + 30.f * vuela, PISO - 92.f * vuela * (1.65f - vuela), 2.4f * vuela),
            1.f - suave((vuela - 0.6f) / 0.4f));
+    if (silueta && t > 640.f) {
+      silueta->preparar(e.tipo, e.grande);
+      silueta->mostrar(g, x, y, 0.75f * suave((t - 640.f) / 400.f));
+    }
     if (!adentro) icono(g, e.tipo, x, y, giro, talla);
     return;
+  }
+  if (silueta) {
+    silueta->preparar(e.tipo, e.grande);
+    silueta->mostrar(g, x, y, e.fase == GUARDA ? 0.75f * (1.f - suave(t / 300.f)) : 0.75f);
   }
   icono(g, e.tipo, x, y, giro, talla);
   if (e.fase == GUARDA) {

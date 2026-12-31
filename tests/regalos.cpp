@@ -77,8 +77,9 @@ int main() {
   assert(sucesos[TOCA_PISO] == 1 && sucesos[SE_ABRE] == 1 && sucesos[AGRADECE] == 1 && sucesos[GUARDADO] == 1);
   assert(t - desde > 8000 && t - desde < 8700);
 
-  // Dibujo: igual entero que por franjas y sin salirse, para las seis sorpresas.
+  // Dibujo: igual entero que por franjas y sin salirse, para todas las sorpresas.
   static uint16_t todo[240 * 241], tiras[240 * 241];
+  static Silueta silueta;
   for (int k = 0; k < TIPOS; ++k) {
     for (int f = CAE; f <= GUARDA; ++f) {
       e.fase = Fase(f);
@@ -89,14 +90,31 @@ int main() {
         memset(tiras, 0, sizeof tiras);
         Tela g{todo, 240, 240, 0};
         lineas(g, e, t + d, 172, 160);
-        dibujar(g, e, t + d, 172, 195, 7);
+        dibujar(g, e, t + d, 172, 195, 7, &silueta);
         for (int fila = 0; fila < 240; fila += 40) {
           Tela s{tiras + fila * 240, 240, 40, fila};
           lineas(s, e, t + d, 172, 160);
-          dibujar(s, e, t + d, 172, 195, 7);
+          dibujar(s, e, t + d, 172, 195, 7, &silueta);
         }
         assert(!memcmp(todo, tiras, sizeof todo) && !todo[240 * 240]);
       }
     }
+  }
+  assert(TIPOS == 10);
+  // La sombra oscurece alrededor del regalo sobre la panza clara, y no lejos.
+  for (int k = 0; k < TIPOS; ++k) {
+    silueta.preparar(Tipo(k), 1.f);
+    const uint16_t panza = Objetos::color(0xF0E2FF);
+    for (auto &p : todo) p = panza;
+    Tela g{todo, 240, 240, 0};
+    silueta.mostrar(g, 120.f, 120.f, 0.75f);
+    int oscuros = 0;
+    for (int y = 0; y < 240; ++y)
+      for (int x = 0; x < 240; ++x)
+        if (todo[y * 240 + x] != panza) {
+          ++oscuros;
+          assert(x > 85 && x < 160 && y > 85 && y < 160);
+        }
+    assert(oscuros > 500);
   }
 }

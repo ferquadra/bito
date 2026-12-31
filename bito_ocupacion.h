@@ -33,7 +33,7 @@ struct Estado {
 
   Lectura lectura = GUARDADO;
   uint32_t libroDesde = 0, libroProximo = 0, leeDesde = 0;
-  bool libroProgramado = false, terminado = false;
+  bool libroProgramado = false, terminado = false, pedido = false;
   uint32_t paginaDesde = 0, paginaProxima = 0, paginas = 0;
   Pausa pausa = LEYENDO;
   uint32_t pausaDesde = 0, pausaProxima = 0;
@@ -73,7 +73,7 @@ struct Estado {
     asomarse = false;
     lectura = SACA;
     libroDesde = ahora;
-    terminado = false;
+    terminado = pedido = false;
     paginas = 0;
     versos = 0;
     versoDesde = 0;

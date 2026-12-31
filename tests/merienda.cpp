@@ -130,4 +130,23 @@ int main() {
   assert(!aviso.valida());
 
   std::puts("MERIENDA_OK");
+
+  {
+    // Desde el menú: crece rápido sin hambre, se come y la siguiente es normal.
+    Merienda::Escena p;
+    p.reiniciar(0, 3, 1000);
+    uint32_t t = 1000;
+    assert(p.ofrecer(t) && p.fase == Merienda::CRECE && !p.ofrecer(t));
+    assert(p.crecimiento(t + Merienda::CRECE_PEDIDA_MS / 2) > 0.3f);
+    p.actualizar(t + Merienda::CRECE_PEDIDA_MS - 1, 10, 1, true);
+    assert(p.fase == Merienda::CRECE);
+    p.actualizar(t += Merienda::CRECE_PEDIDA_MS, 10, 1, true);
+    assert(p.aceptaFruta() && p.crecimiento(t) == 1.f);
+    assert(p.empezarComida(t));
+    p.actualizar(t + Merienda::COMIDA_MS, 20, 1, true);
+    p.actualizar(t + Merienda::COMIDA_MS + 1, 20, 1, true);
+    assert(p.comidas == 4 && p.fase == Merienda::CALMA && p.hambre(20) == 0);
+    p.actualizar(t += Merienda::COMIDA_MS + Merienda::CALMA_INDICIO_MAX_MS * 2, 20 + Merienda::HAMBRE_MS, 1, true);
+    assert(p.fase == Merienda::CRECE && p.tardaMs == Merienda::CRECE_MS);
+  }
 }

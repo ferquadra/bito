@@ -30,7 +30,7 @@ struct Estado {
   bool vino[NUBES] = {}, seVa[NUBES] = {};
   uint8_t golpes = 0, necesarios = GOLPES;
   uint32_t ultimoGolpe = 0;
-  bool ayudado = false, solo = false, agradecio = false;
+  bool ayudado = false, solo = false, agradecio = false, cortada = false;
   uint32_t rayo = 0, proximoRayo = 0, proximoTrueno = 0, ultimo = 0;
   uint8_t rayoNube = 0, truenos = 0;
   float gris = 0, lluvia = 0;
@@ -115,10 +115,27 @@ struct Estado {
     llueveDesde = proximoRayo = ahora;
     proximoTrueno = ahora + 60000;
   }
+  // Le toca el turno a otra cosa: se van todas las nubes juntas, sin final.
+  void disolver(uint32_t ahora) {
+    if (!activa() || cortada) return;
+    cortada = true;
+    if (fase >= SOL) return;
+    for (int i = 0; i < NUBES; ++i)
+      if (vino[i] && !seVa[i]) {
+        seVa[i] = true;
+        sale[i] = ahora;
+      }
+    golpes = necesarios;
+    ultimoGolpe = ahora;
+  }
   void despejar() { solo = true; }  // batería baja: que termine ya
 
   Suceso actualizar(uint32_t ahora) {
     if (!activa()) return NINGUNO;
+    if (cortada && (fase >= SOL || ahora - ultimoGolpe >= SE_VA_MS)) {
+      fase = NADA;
+      return TERMINA;
+    }
     const uint32_t dt = ahora - desde;
     float paso = float(ahora - ultimo) / 1000.f;
     if (paso > 0.2f) paso = 0.2f;

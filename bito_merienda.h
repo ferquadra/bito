@@ -16,6 +16,7 @@ constexpr uint32_t INDICIO_DUR_MS = 2000;
 constexpr uint32_t CALMA_INDICIO_MIN_MS = BITO_FAST_TEST ? 20000 : 20UL * 60000UL;
 constexpr uint32_t CALMA_INDICIO_MAX_MS = BITO_FAST_TEST ? 28000 : 28UL * 60000UL;
 constexpr uint32_t CRECE_MS = BITO_FAST_TEST ? 4000 : 3UL * 60000UL;
+constexpr uint32_t CRECE_PEDIDA_MS = BITO_FAST_TEST ? 4000 : 25000;
 constexpr uint32_t MACETA_MS = 1200;  // la maceta entra enseguida, el resto es la planta
 constexpr uint32_t ESPERA_MS = BITO_FAST_TEST ? 10000 : 10UL * 60000UL;
 constexpr uint32_t GUARDA_MS = 900;
@@ -70,6 +71,7 @@ struct Escena {
   uint32_t (*azar)(uint32_t, uint32_t) = nullptr;
   uint32_t semilla = 1;
   uint8_t especie = NINGUNA;
+  uint32_t tardaMs = CRECE_MS;
   // Boca en pantalla. La actualiza el sketch según el tamaño y el lugar de BITO.
   int bocaX = BITO_CENTER_X, bocaY = 168;
 
@@ -109,8 +111,8 @@ struct Escena {
     if (fase != CRECE) return frutaVisible() ? 1.f : 0.f;
     const uint32_t dt = ahora - desde;
     if (dt < MACETA_MS) return 0.12f * float(dt) / float(MACETA_MS);
-    if (dt >= CRECE_MS) return 1.f;
-    return 0.12f + 0.88f * float(dt - MACETA_MS) / float(CRECE_MS - MACETA_MS);
+    if (dt >= tardaMs) return 1.f;
+    return 0.12f + 0.88f * float(dt - MACETA_MS) / float(tardaMs - MACETA_MS);
   }
 
   // Tamaño general: 1, salvo mientras se retira.
@@ -171,6 +173,7 @@ struct Escena {
         if (proximo && uint32_t(ahora - proximo) >= 0x80000000u) return;
         if (ayuno >= OFERTA_MS && libre) {
           fase = CRECE;
+          tardaMs = CRECE_MS;
           desde = ahora;
           ofertaConsumida = true;
           avisoCambio = true;
@@ -191,7 +194,7 @@ struct Escena {
         }
         return;
       case CRECE:
-        if (dt >= CRECE_MS) {
+        if (dt >= tardaMs) {
           fase = ESPERA;
           desde = ahora;
         }
@@ -227,6 +230,16 @@ struct Escena {
         }
         return;
     }
+  }
+
+  // Desde el menú crece rápido, tenga hambre o no. Con una ya puesta, no cambia.
+  bool ofrecer(uint32_t ahora) {
+    if (frutaVisible()) return false;
+    fase = CRECE;
+    desde = ahora;
+    tardaMs = CRECE_PEDIDA_MS;
+    sembrar();
+    return true;
   }
 
   bool empezarComida(uint32_t ahora) {

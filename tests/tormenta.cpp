@@ -125,4 +125,21 @@ int main() {
   assert(n.tocar(t));
   c.renovar(n, t, FONDO);
   assert(!c.sirve());
+
+  // Disolverla desde cualquier momento la termina en dos segundos, sin final.
+  for (uint32_t cuando = 50; cuando < 75000; cuando += 1900) {
+    Estado d;
+    t = 9000;
+    d.empezar(t);
+    while (t < 9000 + cuando) d.actualizar(t += 20);
+    if (cuando % 3 == 0) d.tocar(t);
+    const uint32_t pide = t;
+    Suceso r = NINGUNO;
+    while (r != TERMINA) {
+      d.disolver(t);
+      r = d.actualizar(t += 20);
+      assert(d.fase != SOL && d.fase != ENOJO && t - pide < 2200);
+    }
+    assert(!d.activa());
+  }
 }

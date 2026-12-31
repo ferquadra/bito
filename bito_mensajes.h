@@ -40,6 +40,7 @@ constexpr int TORMENTAS = sizeof(FRASES_TORMENTA) / sizeof(FRASES_TORMENTA[0]);
 constexpr Frase FRASE_FEA{"¡Qué tormenta fea!", ESPONTANEA, CUALQUIERA, GENERAL, AVISO};
 constexpr Frase FRASE_GRACIAS{"¡Gracias!", AFECTIVA, CUALQUIERA, GENERAL, AVISO};
 constexpr Frase FRASE_CUENTO{"¡Qué lindo cuento!", ESPONTANEA, CUALQUIERA, GENERAL, AVISO};
+constexpr Frase FRASE_RECARGA{"Necesito recargarme", ESPONTANEA, CUALQUIERA, GENERAL, AVISO};
 constexpr Frase FRASE_SIESTA{"Me hago una siestita", ESPONTANEA, CUALQUIERA, GENERAL, AVISO};
 constexpr Frase FRASE_VOLVISTE{"¡Volviste!", AFECTIVA, CUALQUIERA, GENERAL, AVISO};
 constexpr Frase FRASE_FRUTA{"¡Qué rica fruta!", ESPONTANEA, CUALQUIERA, GENERAL, AVISO};

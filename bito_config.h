@@ -69,6 +69,8 @@ constexpr uint32_t BITO_CARGA_MUESTRA_MS = 5000;
 constexpr uint32_t BITO_CARGA_SUBIDA_MS = 20000;
 constexpr uint32_t BITO_CARGA_LLENA_MS = 180000;
 constexpr uint32_t BITO_CARGA_CORTE_MS = 20000;
+// Al cambiar el brillo la tensión tarda en acomodarse. No es un cargador.
+constexpr uint32_t BITO_CARGA_ASIENTA_MS = 20000;
 constexpr int BITO_CARGA_SUBIDA_MV = 22;
 constexpr int BITO_CARGA_BAJADA_MV = 28;
 constexpr int BITO_CARGA_ALTA_MV = 4120;
@@ -105,7 +107,10 @@ constexpr int BITO_INVENTADA_CADA = 2;
 constexpr uint32_t BITO_CANCION_CARICIA_MS = BITO_FAST_TEST ? 8000 : 45000;
 // «Canté una canción» solo se dice poco después de cantarla.
 constexpr uint32_t BITO_RECIEN_CANTO_MS = BITO_FAST_TEST ? 10000 : 120000;
-// Sin que nadie lo toque ni lo mueva durante este tiempo, duerme una siesta.
+// Sin que nadie lo toque ni lo mueva: a las dos horas baja el brillo y a las
+// cuatro duerme una siesta.
+constexpr uint32_t BITO_TENUE_MS = BITO_FAST_TEST ? 60000 : 2UL * 3600000;
+constexpr int BITO_BRILLO_TENUE = 90;  // de 255: cerca de un tercio
 constexpr uint32_t BITO_SIESTA_MS = BITO_FAST_TEST ? 120000 : 4UL * 3600000;
 // Emociones cortas de la niñez.
 constexpr uint32_t BITO_MOMENTO_MIN_MS = BITO_FAST_TEST ? 6000 : 8UL * 60000;

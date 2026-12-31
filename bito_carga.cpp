@@ -11,7 +11,7 @@ DetectorCarga actual;
 
 void iniciar() { actual = {}; }
 
-void actualizar(uint32_t ahora, bool canto, bool luz) {
+void actualizar(uint32_t ahora, bool canto, uint8_t luz) {
   if (!BITO_CARGA_INDICADOR) return;
   bool usb = false;
 #if defined(ARDUINO_USB_CDC_ON_BOOT) && ARDUINO_USB_CDC_ON_BOOT

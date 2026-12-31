@@ -25,7 +25,7 @@ Durante la niñez, BITO descubre el mundo con ojos enormes. En la juventud se vu
 
 Vas a conocerlo por cómo te mira, cómo mueve las hojas y los sonidos que hace. A veces también te deja un mensajito. Guarda recuerdos de sus meriendas, sus paseos y su primera canción completa.
 
-Si pasan cuatro horas sin que nadie lo toque ni lo mueva, se duerme una siesta para cuidar la batería. Con un toque o al moverlo se despierta contento.
+Si pasan dos horas sin que nadie se acerque, baja la luz de la pantalla. Si pasan cuatro horas sin que nadie lo toque ni lo mueva, se duerme una siesta para cuidar la batería. Con un toque o al moverlo se despierta contento.
 
 Al acercarse la noche empieza a bostezar. A las diez se duerme y la casa queda en silencio. A las ocho de la mañana, estira los bracitos y empieza otro día.
 

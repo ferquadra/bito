@@ -25,7 +25,9 @@ struct DetectorCarga {
   uint16_t picoSesion = 0;
   uint8_t usbAusencias = 0;
   bool cantoPrevio = false;
-  bool luz = true;
+  uint8_t luz = 255;
+  uint32_t luzDesde = 0;
+  bool asentando = false;
   bool luzVista = false;
 
   void simular(EstadoCarga nuevo, uint32_t ahora) {
@@ -37,7 +39,7 @@ struct DetectorCarga {
   void soltarSimulacion() { simulado = false; }
 
   void medir(uint32_t ahora, uint16_t milivoltios, uint16_t filtro, bool usbHost, bool canto,
-             bool luzAhora = true) {
+             uint8_t luzAhora = 255) {
     mv = milivoltios;
     filtrada = filtro ? filtro : milivoltios;
     usb = usbHost;
@@ -52,7 +54,11 @@ struct DetectorCarga {
     const bool luzCambio = luzVista && luzAhora != luz;
     luz = luzAhora;
     luzVista = true;
-    if (!referencia || cantoPrevio || luzCambio) {
+    if (luzCambio) {
+      asentando = true;
+      luzDesde = ahora;
+    } else if (ahora - luzDesde >= BITO_CARGA_ASIENTA_MS) asentando = false;
+    if (!referencia || cantoPrevio || asentando) {
       // El canto y el cambio de luz mueven la tensión sin que haya cargador.
       cantoPrevio = false;
       referencia = filtrada;
@@ -155,7 +161,7 @@ struct DetectorCarga {
 
 namespace Carga {
 void iniciar();
-void actualizar(uint32_t ahora, bool canto, bool luz);
+void actualizar(uint32_t ahora, bool canto, uint8_t luz);
 void simular(char comando, uint32_t ahora);
 void informar();
 const DetectorCarga &detector();

@@ -27,6 +27,7 @@
 #include "bito_mensajes.h"
 #include "bito_audio.h"
 #include "bito_merienda.h"
+#include "bito_brillo.h"
 #include "bito_movimiento.h"
 #include "bito_paseo.h"
 #include "bito_recuerdos.h"
@@ -69,6 +70,9 @@ float corrimiento = 0.f;
 PuntoToque inicioPantalla{};
 Paseo::Estado paseo;
 Quietud quietud;
+Brillo brillo;
+int nivelLuz = 0;
+bool luzConPwm = false;
 bool saludoPendiente = false;  // «¡Volviste!» después de la siesta
 Cinta::Vista cinta;
 uint32_t celebraCargaHasta = 0;
@@ -737,7 +741,7 @@ void atenderSerial(uint32_t ahora) {
       Serial.printf("siesta=%d cabeceo=%d sin_contacto_s=%u limite_s=%u\n", descanso.siesta,
                     descanso.cabeceando, unsigned((ahora - descanso.ultimoContacto) / 1000),
                     unsigned(BITO_SIESTA_MS / 1000));
-      Serial.printf("rutina=%d luz=%d despertar=%d vigilia=%d ", int(descanso.etapa), digitalRead(LUZ),
+      Serial.printf("rutina=%d luz=%d despertar=%d vigilia=%d ", int(descanso.etapa), nivelLuz,
                     descanso.despertando, descanso.vigilia);
       Serial.printf("segundos_dia=%d ajuste=%d sonido=%d PA=%d\n", segundosLocales,
                     int(editor.campo), sonidoPermitido, digitalRead(BITO_PA_CTRL));
@@ -862,6 +866,34 @@ void empezarJuego(uint32_t ahora) {
   const Juegos::Tipo elegido = juego.siguiente(descanso.etapa == Descanso::CALMA);
   if (elegido == Juegos::NINGUNO || !juego.empezar(ahora, elegido)) return programarJuego(ahora);
   AudioBito::cantar(CHIRP_HAPPY, true);
+}
+
+// Apagada o plena, la maneja el pin común. El PWM queda solo para la luz tenue.
+void ponerLuz(int nivel) {
+  if (nivel == nivelLuz) return;
+  if (nivel > 0 && nivel < Brillo::PLENO) {
+    if (!luzConPwm) luzConPwm = ledcAttach(LUZ, 5000, 8);
+    if (luzConPwm) {
+      ledcWrite(LUZ, nivel);
+      nivelLuz = nivel;
+      return;
+    }
+    nivel = Brillo::PLENO;  // sin PWM, luz plena
+  }
+  if (luzConPwm) {
+    ledcDetach(LUZ);
+    pinMode(LUZ, OUTPUT);
+    luzConPwm = false;
+  }
+  digitalWrite(LUZ, nivel ? HIGH : LOW);
+  nivelLuz = nivel;
+}
+
+void encenderLuz(uint32_t ahora) {
+  const bool tenue = Brillo::toca(ahora, descanso.ultimoContacto) && !descanso.vigilia &&
+                     !nacimiento.presentando && !Carga::visible() && !Carga::detector().usb;
+  const int nivel = brillo.actualizar(ahora, tenue);
+  ponerLuz(nivel);
 }
 
 // Todo contacto o movimiento posterga la siesta. Devuelve true si lo despertó.
@@ -2324,7 +2356,7 @@ void setup() {
   poseDesde = poseVisible;
   presentarCuadro();
   editor.redibujar = false;
-  digitalWrite(LUZ, descanso.conLuz(millis()) ? HIGH : LOW);
+  ponerLuz(descanso.conLuz(millis()) ? Brillo::PLENO : 0);
 
   touchListo = iniciarTouch();
   Suspension::iniciar();
@@ -2439,7 +2471,7 @@ void cambiarRutina(uint32_t ahora, bool ajuste, bool dormia) {
 void reposoCritico() {
   ensayoPensativo = false;
   animo.programar(millis(), azarEntre);
-  digitalWrite(LUZ, LOW);
+  ponerLuz(0);
   AudioBito::habilitar(false);
   sonidoPermitido = false;
   Suspension::terminarPrueba();
@@ -2505,8 +2537,8 @@ void actualizarCrecimiento(uint32_t ahora) {
 void loop() {
   if (!lienzoListo) return;
   if (!Bateria::bloqueada())
-    Bateria::actualizar(digitalRead(LUZ), digitalRead(BITO_PA_CTRL));
-  Carga::actualizar(millis(), digitalRead(BITO_PA_CTRL), digitalRead(LUZ));
+    Bateria::actualizar(nivelLuz > 0, digitalRead(BITO_PA_CTRL));
+  Carga::actualizar(millis(), digitalRead(BITO_PA_CTRL), uint8_t(nivelLuz));
   if (Bateria::bloqueada()) {
     nacimiento = {};
     Vida::actualizar(false, felicidad);
@@ -2611,14 +2643,14 @@ void loop() {
       presentarCuadro();
       editor.redibujar = false;
     }
-    digitalWrite(LUZ, editor.luz ? HIGH : LOW);
+    ponerLuz(editor.luz ? Brillo::PLENO : 0);
     delay(1);
     return;
   }
   if (!editando && !toqueAtendido) actualizarToque(ahora);
   if (descanso.dormido()) {
     if (!descanso.conLuz(ahora)) {
-      digitalWrite(LUZ, LOW);
+      ponerLuz(0);
       const int64_t sistema = sistemaMs();
       const int segundos = reloj.segundoDelDia(sistema);
       if (segundos < 0) return;
@@ -2638,7 +2670,7 @@ void loop() {
       poseVisible = poseDormida(dt);
       if (dt < 1400) poseVisible = mezclar(poseDesde, poseVisible, suave(dt / 1400.f));
       presentarCuadro();
-      digitalWrite(LUZ, HIGH);
+      encenderLuz(ahora);
       ++cuadros;
     }
     return;
@@ -2654,7 +2686,7 @@ void loop() {
         poseVisible.canto = AudioBito::apertura();
       }
       presentarCuadro();
-      digitalWrite(LUZ, HIGH);
+      encenderLuz(ahora);
       ++cuadros;
     }
     return;
@@ -2722,7 +2754,7 @@ void loop() {
     // Repetir con las hojas de este cuadro y con lo que haya cancelado un cartel.
     poseJuego = juego.pose(ahora);
     presentarCuadro();
-    digitalWrite(LUZ, HIGH);
+    encenderLuz(ahora);
     ++cuadros;
   }
 }

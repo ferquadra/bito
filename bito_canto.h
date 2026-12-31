@@ -5,7 +5,7 @@
 
 enum Canto : uint8_t {
   CHIRP_HAPPY, CHIRP_AFFECTION, CHIRP_CURIOUS, CHIRP_MESSAGE, CHIRP_IDLE, CHIRP_SAD,
-  CANCION, GOLPECITO, DESDE_HUEVO, PRIMER_MOTIVO, TEMA_1, TEMA_2, TEMA_3, AVISO_MACETA, INVENTADA, SIN_CANTO
+  CANCION, GOLPECITO, DESDE_HUEVO, PRIMER_MOTIVO, TEMA_1, TEMA_2, TEMA_3, AVISO_MACETA, INVENTADA, TRUENO, SIN_CANTO
 };
 
 inline bool esTema(Canto tipo) { return tipo >= TEMA_1 && tipo <= TEMA_3; }
@@ -42,6 +42,14 @@ struct Melodia {
         const int hz = escala[tono + (i == 1)] / 2;
         notas[i] = {hz - 20, hz + 12, 115, i == 0 ? 650 : 380, 3200};
       }
+      return;
+    }
+    if (tipo == TRUENO) {
+      // «Brum» suave. El parlante no da graves: rodar entre 290 y 150 Hz.
+      const int hz[] = {290, 215, 245, 180};
+      cantidad = 4;
+      for (int i = 0; i < cantidad; ++i)
+        notas[i] = {hz[i], hz[i] - 55 + 6 * i, i == 3 ? 380 : 120, 14, 6600 - 900 * i};
       return;
     }
     if (tipo == AVISO_MACETA) {

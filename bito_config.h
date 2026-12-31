@@ -112,6 +112,13 @@ constexpr uint32_t BITO_RECIEN_CANTO_MS = BITO_FAST_TEST ? 10000 : 120000;
 constexpr uint32_t BITO_TENUE_MS = BITO_FAST_TEST ? 60000 : 2UL * 3600000;
 constexpr int BITO_BRILLO_TENUE = 90;  // de 255: cerca de un tercio
 constexpr uint32_t BITO_SIESTA_MS = BITO_FAST_TEST ? 120000 : 4UL * 3600000;
+// Tormenta: cuánto llueve si nadie la corta y cada cuánto puede venir.
+constexpr uint32_t BITO_TORMENTA_MS = 10UL * 60000;
+constexpr uint32_t BITO_TORMENTA_PRIMERA_MIN_MS = BITO_FAST_TEST ? 40000 : 60UL * 60000;
+constexpr uint32_t BITO_TORMENTA_PRIMERA_MAX_MS = BITO_FAST_TEST ? 80000 : 210UL * 60000;
+constexpr uint32_t BITO_TORMENTA_MIN_MS = BITO_FAST_TEST ? 90000 : 240UL * 60000;
+constexpr uint32_t BITO_TORMENTA_MAX_MS = BITO_FAST_TEST ? 150000 : 360UL * 60000;
+constexpr uint32_t BITO_TORMENTA_CARTEL_MS = BITO_FAST_TEST ? 3000 : 15000;
 // Emociones cortas de la niñez.
 constexpr uint32_t BITO_MOMENTO_MIN_MS = BITO_FAST_TEST ? 6000 : 8UL * 60000;
 constexpr uint32_t BITO_MOMENTO_MAX_MS = BITO_FAST_TEST ? 12000 : 16UL * 60000;
@@ -148,6 +155,7 @@ constexpr bool BITO_JUEGO_MARIPOSA = true;
 constexpr bool BITO_JUEGO_PELOTA = true;
 constexpr bool BITO_JUEGO_BURBUJAS = true;
 constexpr bool BITO_JUEGO_AVION = true;
+constexpr bool BITO_JUEGO_TORMENTA = true;
 constexpr uint32_t BITO_MENSAJE_ANIM_MS = 300;
 constexpr int BITO_CARTEL_ANCHO = 224;
 constexpr int BITO_CARTEL_ALTO = 32;

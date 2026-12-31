@@ -29,6 +29,16 @@ constexpr Frase FRASE_OCUPADO{"¡Ocupado!", ESPONTANEA, CUALQUIERA, GENERAL, AVI
 constexpr Frase FRASE_YA_VOY{"¡Ya voy!", ESPONTANEA, CUALQUIERA, GENERAL, AVISO};
 constexpr Frase FRASE_MANOS{"¡Me lavé las manos!", ESPONTANEA, CUALQUIERA, GENERAL, AVISO};
 
+constexpr Frase FRASES_TORMENTA[] = {
+  {"¡Qué tormentita!", ESPONTANEA, CUALQUIERA, GENERAL, AVISO},
+  {"¡Qué fea tormenta!", ESPONTANEA, CUALQUIERA, GENERAL, AVISO},
+  {"¡Me estoy mojando!", ESPONTANEA, CUALQUIERA, GENERAL, AVISO},
+  {"¡Basta de lluvia!", ESPONTANEA, CUALQUIERA, GENERAL, AVISO},
+  {"¿Cuándo para?", ESPONTANEA, CUALQUIERA, GENERAL, AVISO},
+};
+constexpr int TORMENTAS = sizeof(FRASES_TORMENTA) / sizeof(FRASES_TORMENTA[0]);
+constexpr Frase FRASE_FEA{"¡Qué tormenta fea!", ESPONTANEA, CUALQUIERA, GENERAL, AVISO};
+constexpr Frase FRASE_GRACIAS{"¡Gracias!", AFECTIVA, CUALQUIERA, GENERAL, AVISO};
 constexpr Frase FRASE_SIESTA{"Me hago una siestita", ESPONTANEA, CUALQUIERA, GENERAL, AVISO};
 constexpr Frase FRASE_VOLVISTE{"¡Volviste!", AFECTIVA, CUALQUIERA, GENERAL, AVISO};
 constexpr Frase FRASE_FRUTA{"¡Qué rica fruta!", ESPONTANEA, CUALQUIERA, GENERAL, AVISO};

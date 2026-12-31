@@ -28,6 +28,7 @@
 #include "bito_audio.h"
 #include "bito_merienda.h"
 #include "bito_brillo.h"
+#include "bito_tormenta.h"
 #include "bito_movimiento.h"
 #include "bito_paseo.h"
 #include "bito_recuerdos.h"
@@ -64,6 +65,11 @@ LineaMensaje cartelBano;
 Inventiva::Taller taller;
 int estiloTaller = -1;
 Momentos::Estado momento;
+Tormenta::Estado tormenta;
+Tormenta::Copia copiaNubes;
+uint32_t proximaQueja = 0;
+uint8_t queja = 0;
+uint32_t cantidadTormentas = 0;
 bool cancionPendiente = false;  // la inspiró una caricia
 uint32_t cancionEn = 0, cantoCompletoEn = 0;
 float corrimiento = 0.f;
@@ -505,7 +511,7 @@ void ajustarFelicidad(int delta) {
 }
 
 void sincronizarEmocion(uint32_t ahora) {
-  if (BITO_DEBUG_EXPRESSIONS || juego.activo() || bano.activo()) return;
+  if (BITO_DEBUG_EXPRESSIONS || juego.activo() || bano.activo() || tormenta.activa()) return;
   const Emocion deseada = emocionDesdeFelicidad(felicidad);
   if (deseada != emocion) pedirEmocion(deseada, ahora);
   if (deseada == MUY_TRISTE) generarGotas = (reaccion != REACCION_CARICIA && reaccion != REACCION_COSQUILLAS);
@@ -665,11 +671,11 @@ void atenderInspiracion(uint32_t ahora, bool ocupado) {
 
 // Sale solo si no corta nada: ni juego, ni comida, ni canción, ni mimo.
 bool banoLibre(uint32_t ahora) {
-  return descanso.etapa == Descanso::DIA && !descanso.despertando && Vida::estado().etapa != Vida::HUEVO &&
+  return descanso.etapa == Descanso::DIA && !bano.activo() && !descanso.despertando && Vida::estado().etapa != Vida::HUEVO &&
          !nacimiento.presentando && !crecimiento.activo && !Bateria::baja() && !juego.activo() &&
          !juegoPendienteToque && Merienda::escena().fase == Merienda::CALMA && !mensajes.actual &&
          reaccion == REACCION_NADA && !toqueAbajoAntes && !enTransicion && !saltando && !saltosRestantes &&
-         gesto == GESTO_NADA && !animo.activo() && !momento.activo() && !cancionPendiente &&
+         gesto == GESTO_NADA && !animo.activo() && !momento.activo() && !tormenta.activa() && !cancionPendiente &&
          !paseo.enRegreso(ahora) && !descanso.cabeceando && !saludoPendiente &&
          !(celebraCargaHasta && ahora < celebraCargaHasta) && AudioBito::permiteAutomatico(ahora);
 }
@@ -738,6 +744,9 @@ void atenderSerial(uint32_t ahora) {
                     unsigned(cantidadInventadas), taller.candidatas, unsigned(bano.fase), bano.hecho,
                     bano.momento);
       Serial.printf("momento=%u cancion_pendiente=%d\n", unsigned(momento.tipo), cancionPendiente);
+      Serial.printf("tormenta=%u golpes=%u tormentas=%u falta_s=%d\n", unsigned(tormenta.fase),
+                    unsigned(tormenta.golpes), unsigned(cantidadTormentas),
+                    int(int32_t(tormenta.proxima - ahora) / 1000));
       Serial.printf("siesta=%d cabeceo=%d sin_contacto_s=%u limite_s=%u\n", descanso.siesta,
                     descanso.cabeceando, unsigned((ahora - descanso.ultimoContacto) / 1000),
                     unsigned(BITO_SIESTA_MS / 1000));
@@ -780,12 +789,25 @@ void atenderSerial(uint32_t ahora) {
     // Siesta de prueba, aunque esté enchufado. Al suspender se corta el USB.
     if (c == '#') {
       if (editor.abierto() || descanso.dormido() || descanso.vigilia || descanso.cabeceando ||
-          Vida::estado().etapa == Vida::HUEVO || nacimiento.presentando || bano.activo() || juego.activo()) {
+          Vida::estado().etapa == Vida::HUEVO || nacimiento.presentando || bano.activo() || juego.activo() ||
+          tormenta.activa()) {
         Serial.println("Siesta: ahora no se puede");
         continue;
       }
       empezarSiesta(ahora);
       Serial.println("Siesta de prueba");
+      continue;
+    }
+    // Tormenta de prueba. Con una en curso, pasa directo a la lluvia o la termina.
+    if (c == '%') {
+      if (tormenta.activa()) {
+        if (tormenta.fase < Tormenta::LLUVIA) tormenta.adelantar(ahora);
+        else tormenta.despejar();
+      } else if (!banoLibre(ahora)) {
+        Serial.println("Tormenta: ahora no se puede");
+        continue;
+      } else empezarTormenta(ahora);
+      Serial.printf("Tormenta fase=%u\n", unsigned(tormenta.fase));
       continue;
     }
     if (c == 'z') {
@@ -923,7 +945,7 @@ void atenderSiesta(uint32_t ahora) {
     if (!descanso.cabeceando) descanso.contacto(ahora);
     return;
   }
-  if (!descanso.tocaSiesta(ahora) || modoDemo || bano.activo() || juego.activo() || momento.activo() ||
+  if (!descanso.tocaSiesta(ahora) || modoDemo || bano.activo() || juego.activo() || momento.activo() || tormenta.activa() ||
       mensajes.actual || reaccion != REACCION_NADA || crecimiento.activo || cancionPendiente ||
       Merienda::escena().fase == Merienda::COMIDA || digitalRead(BITO_PA_CTRL))
     return;
@@ -999,6 +1021,16 @@ void actualizarToque(uint32_t ahora) {
     return;
   }
   if (nacimiento.presentando) {
+    consumirContacto = toqueAbajoAntes = abajo;
+    return;
+  }
+  if (tormenta.tomaToques()) {
+    // Cualquier lugar sirve. Un toque o un arrastre es una etapa.
+    if (abajo && !toqueAbajoAntes && tormenta.tocar(ahora)) {
+      if (sonidoPermitido && !Bateria::baja()) AudioBito::cantar(CHIRP_MESSAGE, true);
+      compania.contacto(Vida::estado().actividadMs);
+      mensajes.ocultar(ahora, azarEntre);
+    }
     consumirContacto = toqueAbajoAntes = abajo;
     return;
   }
@@ -1250,7 +1282,7 @@ void aplicarVida(uint32_t ahora, Pose &p) {
   }
 
   const bool ocupado = animo.activo() || enTransicion || saltando || saltosRestantes > 0 || gesto != GESTO_NADA ||
-                       reaccion != REACCION_NADA || toqueAbajoAntes || juego.activo() || bano.activo() || momento.activo();
+                       reaccion != REACCION_NADA || toqueAbajoAntes || juego.activo() || bano.activo() || momento.activo() || tormenta.activa();
   if (!ocupado && emocion != MUY_TRISTE && plazoCumplido(ahora, proximaCuriosidad)) {
     elegirCuriosidad(ahora);
   }
@@ -1387,7 +1419,8 @@ void actualizarAnimo(uint32_t ahora) {
   const bool pausa = editor.abierto() || descanso.despertando || toqueAbajoAntes ||
                      reaccion != REACCION_NADA || enTransicion || saltando || saltosRestantes;
   const bool libre = !mensajes.actual && gesto == GESTO_NADA && curiosidad == CUR_NADA &&
-                     !digitalRead(BITO_PA_CTRL) && !juego.activo() && !bano.activo() && !momento.activo();
+                     !digitalRead(BITO_PA_CTRL) && !juego.activo() && !bano.activo() && !momento.activo() &&
+                     !tormenta.activa();
   if (prioridad) ensayoPensativo = false;
   if (ensayoPensativo && !pausa && libre) {
     animo.pensar(ahora, BITO_TRISTE_MIN_MS);
@@ -1463,6 +1496,164 @@ void aplicarMerienda(uint32_t ahora, Pose &p) {
       p.bocaAbierta = dt < Merienda::ACERCAR_MS + 1500 ? 0.55f : 0.f;
     }
   }
+}
+
+// Curioso con las nubes, asustado con lo gris, enojado con la lluvia.
+void aplicarTormenta(uint32_t ahora, Pose &p) {
+  if (!tormenta.activa() || reaccion != REACCION_NADA) return;
+  const float ms = float(ahora - tormenta.desde);
+  const float entra = suave(ms / 500.f);
+  // La escena manda sobre el ánimo de base.
+  p.ojoFeliz = p.ojoLlanto = p.llanto = p.cejaTriste = p.cejaPlana = p.brilloHumedo = 0.f;
+  p.bocaAbierta = p.lengua = 0.f;
+  p.bocaCurva = 0.6f;
+  p.bocaAncho = 26.f;
+  if (tormenta.fase == Tormenta::LLEGAN || tormenta.fase == Tormenta::ALIVIO) {
+    // Sigue a la última que llegó.
+    int k = 0;
+    for (int i = 0; i < Tormenta::NUBES; ++i) if (tormenta.vino[i]) k = i;
+    const float x = Tormenta::lugarNube(tormenta, k, ahora);
+    p.miradaX = lerpf(p.miradaX, clampf((x - 120.f) / 15.f, -7.f, 7.f), entra);
+    p.miradaY = lerpf(p.miradaY, -5.f, entra);
+    p.asombro = 0.25f * entra;
+  } else if (tormenta.fase == Tormenta::GRIS) {
+    const float u = suave(ms / 4000.f);
+    p.miradaY = -5.f;
+    p.miradaX = 5.f * sinf(ms * 0.0011f);
+    p.asombro = 0.25f + 0.35f * u;
+    p.bocaCurva = lerpf(0.6f, -0.35f, u);
+    p.bocaAncho = lerpf(26.f, 18.f, u);
+    p.hojaCaida = lerpf(p.hojaCaida, 0.6f, u);
+  } else if (tormenta.fase == Tormenta::SUSTO) {
+    // Va y viene a los saltitos, con los brazos arriba.
+    const float salto = fabsf(sinf(ms * 0.0088f)) * suave((float(Tormenta::SUSTO_MS) - ms) / 500.f);
+    p.bodyDY -= 15.f * salto;
+    p.sombra *= 1.f - 0.25f * salto;
+    p.squashY *= 1.f - 0.06f * (1.f - salto);
+    p.asombro = 1.f;
+    p.brazo = 0.85f + 0.15f * sinf(ms * 0.025f);
+    p.miradaX = 5.f * cosf(ms * 2.f * float(M_PI) / 2500.f);
+    p.miradaY = -2.f;
+    p.hojaAgite += 4.f * sinf(ms * 0.02f);
+    p.bocaAbierta = 0.45f;
+    p.bocaAncho = 19.f;
+  } else if (tormenta.fase == Tormenta::RAYOS) {
+    // Tiembla y pega un salto con cada rayo.
+    const float r = tormenta.rayo ? float(ahora - tormenta.rayo) : 9999.f;
+    if (r < 420.f) p.bodyDY -= 14.f * sinf(r / 420.f * float(M_PI));
+    p.bodyDX += 1.3f * sinf(ms * 0.06f);
+    p.asombro = 0.8f;
+    p.miradaY = -4.f;
+    p.brazo = r < 700.f ? 0.9f : 0.35f;
+    p.hojaCaida = 0.55f;
+    p.bocaCurva = -0.5f;
+    p.bocaAncho = 20.f;
+    if (r < 500.f) {
+      p.bocaAbierta = 0.45f;
+      p.bocaAncho = 17.f;
+    }
+  } else if (tormenta.enojado()) {
+    // Con cada ayuda afloja la bronca. Si se fue sola, le dura un rato.
+    float u = tormenta.fase == Tormenta::LLUVIA ? entra : suave((float(Tormenta::ENOJO_MS) - ms) / 2500.f);
+    if (tormenta.golpes && tormenta.ayudado) u *= 1.f - float(tormenta.golpes) / float(tormenta.necesarios);
+    const float mojado = tormenta.lluvia;
+    // Tres pisotones, una pausa mirando al costado y vuelta a empezar.
+    const float ciclo = float(uint32_t(ahora - tormenta.desde) % 6400);
+    const float pisa = ciclo < 2100.f ? fabsf(sinf(ciclo * float(M_PI) / 700.f)) : 0.f;
+    const float mira = suave((ciclo - 2600.f) / 400.f) * (1.f - suave((ciclo - 5200.f) / 500.f));
+    const float niega = tramoNo(ciclo);
+    p.enojo = u;
+    p.pisoton = pisa * u;
+    p.squashY *= 1.f - 0.03f * pisa * u;
+    p.squashX *= 1.f + 0.035f * u;
+    p.rubor = 0.75f * u;
+    p.ojoAbierto *= 1.f - 0.2f * u;
+    p.miradaX = lerpf(p.miradaX, -6.f * mira + 5.f * niega, u);
+    p.miradaY = lerpf(p.miradaY, mojado > 0.3f ? -2.5f * mira : 0.f, u);
+    p.brazo = lerpf(p.brazo, -0.35f + 0.3f * pisa, u);
+    p.hojaCaida = lerpf(p.hojaCaida, 0.85f, mojado);
+    p.bocaCurva = lerpf(0.3f, -0.95f, u);
+    p.bocaAncho = lerpf(24.f, 21.f, u);
+  } else if (tormenta.fase == Tormenta::SOL) {
+    // Se sacude el agua, salta tres veces y festeja.
+    const float sacude = 1.f - suave((ms - 700.f) / 300.f);
+    p.bodyDX += 5.f * sinf(ms * 0.045f) * sacude;
+    p.hojaAgite += 6.f * sinf(ms * 0.05f) * sacude;
+    const float s = ms - 1000.f;
+    if (s > 0.f && s < 1800.f) {
+      const float salto = fabsf(sinf(s * float(M_PI) / 600.f));
+      p.bodyDY -= 17.f * salto;
+      p.sombra *= 1.f - 0.25f * salto;
+    }
+    const float alegre = suave(s / 300.f);
+    p.brazo = lerpf(p.brazo, 0.85f + 0.15f * sinf(ms * 0.012f), alegre * (1.f - suave((ms - 8000.f) / 800.f)));
+    p.ojoFeliz = alegre > 0.5f ? 1.f : 0.f;
+    p.ojoAbierto = 1.f;
+    p.bocaCurva = 1.f;
+    p.bocaAncho = 40.f;
+  }
+}
+
+// Un «no» con la cabeza al final de cada ciclo.
+float tramoNo(float ciclo) {
+  return ciclo > 5500.f ? sinf((ciclo - 5500.f) * 2.f * float(M_PI) / 450.f) : 0.f;
+}
+
+void quejarse(uint32_t ahora) {
+  if (mensajes.actual || !plazoCumplido(ahora, proximaQueja)) return;
+  mensajes.pedirExacta(FRASES_TORMENTA[queja++ % TORMENTAS], ahora, Carga::visible(), BITO_TORMENTA_CARTEL_MS);
+  ++cantidadCarteles;
+  proximaQueja = ahora + BITO_TORMENTA_CARTEL_MS + azarEntre(BITO_TORMENTA_CARTEL_MS * 2, BITO_TORMENTA_CARTEL_MS * 4);
+}
+
+void empezarTormenta(uint32_t ahora) {
+  tormenta.empezar(ahora);
+  curiosidad = CUR_NADA;
+  miradaPedidoX = miradaPedidoY = tiltPedido = 0.f;
+  ++cantidadTormentas;
+  if (sonidoPermitido) AudioBito::cantar(CHIRP_CURIOUS, true);
+}
+
+// Viene de día, sin cortar nada y si hubo alguien cerca en las últimas dos horas.
+void atenderTormenta(uint32_t ahora) {
+  if (!tormenta.programada) tormenta.programar(ahora, BITO_TORMENTA_PRIMERA_MIN_MS, BITO_TORMENTA_PRIMERA_MAX_MS);
+  if (!tormenta.activa()) {
+    const bool esperaBano = !bano.hecho && segundosLocales >= Bano::DESDE_S - 900 && segundosLocales <= Bano::HASTA_S;
+    if (BITO_JUEGOS && BITO_JUEGO_TORMENTA && tormenta.vence(ahora) && banoLibre(ahora) && !esperaBano &&
+        !descanso.despertando && !Brillo::toca(ahora, descanso.ultimoContacto))
+      empezarTormenta(ahora);
+    return;
+  }
+  // Un mimo mientras rezonga le saca la bronca.
+  if (tormenta.fase == Tormenta::ENOJO && reaccion != REACCION_NADA) return finTormenta(ahora);
+  if (Bateria::baja()) tormenta.despejar();
+  const bool suena = sonidoPermitido && !Bateria::baja();
+  const Tormenta::Fase previa = tormenta.fase;
+  const Tormenta::Suceso s = tormenta.actualizar(ahora);
+  if (previa != Tormenta::LLUVIA && tormenta.fase == Tormenta::LLUVIA) proximaQueja = ahora + 2500;
+  if (tormenta.fase == Tormenta::LLUVIA && !tormenta.golpes) quejarse(ahora);
+  if (s == Tormenta::TRUENO && suena) AudioBito::cantar(TRUENO);
+  if (s == Tormenta::SALE_SOL) {
+    ajustarFelicidad(6);
+    Vida::cuidado();
+    mensajes.ocultar(ahora, azarEntre);
+    if (suena) AudioBito::cantar(CHIRP_HAPPY, true);
+  }
+  if (tormenta.fase == Tormenta::SOL && !tormenta.agradecio && ahora - tormenta.desde > 6500) {
+    tormenta.agradecio = true;
+    mensajes.pedirExacta(FRASE_GRACIAS, ahora, Carga::visible(), 6000);
+  }
+  if (s == Tormenta::SE_FUE)
+    mensajes.pedirExacta(FRASE_FEA, ahora, Carga::visible(), BITO_TORMENTA_CARTEL_MS);
+  if (s == Tormenta::TERMINA) finTormenta(ahora);
+}
+
+void finTormenta(uint32_t ahora) {
+  tormenta.programar(ahora, BITO_TORMENTA_MIN_MS, BITO_TORMENTA_MAX_MS);
+  programarJuego(ahora);
+  momento.programar(ahora, azarEntre);
+  proximaCuriosidad = ahora + esperaCuriosidad();
+  proximoGesto = ahora + esperaGesto();
 }
 
 void aplicarMomento(uint32_t ahora, Pose &p) {
@@ -1661,6 +1852,7 @@ void actualizarAnimacion(uint32_t ahora) {
   aplicarMerienda(ahora, p);
   aplicarBano(ahora, p);
   aplicarMomento(ahora, p);
+  aplicarTormenta(ahora, p);
   if (poseJuego.activo && reaccion == REACCION_NADA && !saltando) {
     const float peso = poseJuego.peso;
     p.miradaX = lerpf(p.miradaX, poseJuego.miradaX, peso);
@@ -1680,7 +1872,7 @@ void actualizarAnimacion(uint32_t ahora) {
   anotarHojaJuego(p);
   // El sensor no distingue un paseo de una mano: festejar solo si no hay nada en curso.
   if (paseo.enRegreso(ahora) && reaccion == REACCION_NADA && !juego.activo() &&
-      !bano.activo() && Merienda::escena().fase != Merienda::COMIDA) {
+      !tormenta.activa() && !bano.activo() && Merienda::escena().fase != Merienda::COMIDA) {
     const float u = suave(float(ahora - paseo.regresoDesde) / 700.f) *
                     (1.f - suave((float(ahora - paseo.regresoDesde) - 2800.f) / 1400.f));
     p.ojoFeliz = u;
@@ -1822,7 +2014,13 @@ void dibujarCejas(Adafruit_GFX &g, float x, float y, float lado, const Pose &p) 
       y1 = tmp;
     }
   }
-  capsula(g, x - 13.f, y0, x + 13.f, y1, 2.0f, C_CARA);
+  if (p.enojo > 0.05f) {
+    // Hacia la nariz bajan, y casi tocan el ojo.
+    const float baja = 8.f * p.enojo;
+    y0 = y - 21.f + (lado < 0.f ? -3.f * p.enojo : baja);
+    y1 = y - 21.f + (lado < 0.f ? baja : -3.f * p.enojo);
+  }
+  capsula(g, x - 13.f, y0, x + 13.f, y1, 2.0f + 0.8f * p.enojo, C_CARA);
 }
 
 void dibujarBoca(Adafruit_GFX &g, float x, float y, const Pose &p) {
@@ -1879,7 +2077,8 @@ void anotarHojaJuego(const Pose &p) {
 void actualizarMensajesYCanto(uint32_t ahora) {
   const bool ocupado = reaccion != REACCION_NADA || toqueAbajoAntes || enTransicion ||
                        saltando || saltosRestantes > 0 || gesto != GESTO_NADA ||
-                       juego.activo() || bano.activo() || momento.activo() || !AudioBito::permiteAutomatico(ahora);
+                       juego.activo() || bano.activo() || momento.activo() || tormenta.activa() ||
+                       !AudioBito::permiteAutomatico(ahora);
   const Frase *anterior = mensajes.actual;
   const Emocion visible = animo.visible(emocion);
   const bool triste = visible == TRISTE || visible == MUY_TRISTE;
@@ -2036,7 +2235,13 @@ void acomodarBito() {
                       Vida::estado().etapa != Vida::HUEVO;
   corrimiento += ((planta ? -24.f - 4.f * (crecimiento.escala - 75) / 25.f : 0.f) - corrimiento) * 0.1f;
   if (!planta && corrimiento > -0.5f) corrimiento = 0.f;
-  lienzo->corre = iround(corrimiento) + bano.lugar(ultimoCuadro);
+  lienzo->corre = iround(corrimiento) + bano.lugar(ultimoCuadro) +
+                  iround(tormenta.corrida(ultimoCuadro) * (crecimiento.escala < 90 ? 52.f : 34.f));
+  static_assert(Tormenta::Copia::ANCHO * Tormenta::Copia::ALTO <= Plantas::Copia::ANCHO * Plantas::Copia::ALTURA,
+                "Las nubes deben entrar en la copia de la planta");
+  copiaNubes.pixeles = planta ? nullptr : copiaPlanta.pixeles;
+  if (tormenta.activa()) copiaPlanta.planta = 0;
+  copiaNubes.renovar(tormenta, ultimoCuadro, C_FONDO);
   if (planta) copiaPlanta.renovar(Merienda::escena(), ultimoCuadro, C_FONDO, C_SOMBRA);
   Merienda::mutableEscena().bocaX = BITO_CENTER_X + lienzo->corre;
   Merienda::mutableEscena().bocaY = BITO_SOMBRA_Y - (BITO_SOMBRA_Y - 168) * int(crecimiento.escala) / 100;
@@ -2049,6 +2254,10 @@ void dibujarJuego(Lienzo &g) {
 void dibujarBito(Lienzo &g, const Pose &p) {
   g.fillScreen(C_FONDO);
   if (poseJuego.detras) dibujarJuego(g);
+  if (tormenta.activa()) {
+    Objetos::Tela tela{g.getBuffer(), g.width(), g.height(), g.origenY};
+    Tormenta::dibujarFondo(tela, tormenta, ultimoCuadro, &copiaNubes, C_FONDO);
+  }
 
   const float cx = float(BITO_CENTER_X) + p.bodyDX;
   const float dy = p.bodyDY;
@@ -2059,7 +2268,7 @@ void dibujarBito(Lienzo &g, const Pose &p) {
                 C_SOMBRA);
 
   dibujarPie(g, iround(bitoX(86.f, 0.f)), iround(bitoY(202.f, 0.f)));
-  dibujarPie(g, iround(bitoX(154.f, 0.f)), iround(bitoY(202.f, 0.f)));
+  dibujarPie(g, iround(bitoX(154.f, 0.f)), iround(bitoY(202.f, 0.f) - 9.f * p.pisoton));
 
   dibujarBrazo(g, -1.f, p, cx);
   dibujarBrazo(g, 1.f, p, cx);
@@ -2111,7 +2320,7 @@ void dibujarBito(Lienzo &g, const Pose &p) {
   const float ojoDX = bitoX(153.f, p.bodyDX + p.miradaX);
   const EstiloOjo estilo = estiloDe(p);
 
-  if (p.cejaPlana > 0.25f || p.cejaTriste > 0.2f) {
+  if (p.cejaPlana > 0.25f || p.cejaTriste > 0.2f || p.enojo > 0.05f) {
     dibujarCejas(g, ojoIX, ojoY, -1.f, p);
     dibujarCejas(g, ojoDX, ojoY, 1.f, p);
   }
@@ -2237,7 +2446,7 @@ void actualizarCinta(uint32_t ahora) {
 }
 
 void atenderCargaCompleta(uint32_t ahora) {
-  if (bano.activo()) return;  // festeja al volver
+  if (bano.activo() || tormenta.activa()) return;  // festeja después
   if (!Carga::consumirCelebracion()) return;
   if (descanso.dormido() || !sonidoPermitido || segundosLocales < 0) return;
   if (Vida::estado().etapa == Vida::HUEVO) {
@@ -2276,6 +2485,13 @@ void presentarCuadro() {
       dibujarBano(*lienzo, ultimoCuadro);
       dibujarPlanta(*lienzo, ultimoCuadro);
       if (!poseJuego.detras) dibujarJuego(*lienzo);
+      if (tormenta.activa()) {
+        const float e = float(crecimiento.escala) / 100.f;
+        Objetos::Tela tela{lienzo->getBuffer(), lienzo->width(), lienzo->height(), lienzo->origenY};
+        Tormenta::dibujarFrente(tela, tormenta, ultimoCuadro, float(BITO_CENTER_X + corre) + poseVisible.bodyDX * e,
+                                float(BITO_SOMBRA_Y) - (float(BITO_SOMBRA_Y) - bitoY(58.f, poseVisible.bodyDY)) * e,
+                                72.f * e);
+      }
       if (nacimiento.presentando)
         Cascaron::dibujar(*lienzo, Vida::estado().edadMs, 1100, false,
                           C_CUERPO, C_PANZA, C_CONTORNO, C_SOMBRA);
@@ -2396,6 +2612,7 @@ void setup() {
   mensajes.programar(ahora, azarEntre);
   programarCanto(ahora);
   juego.semilla = uint32_t(Vida::estado().id) ^ 0xA5A5u;
+  tormenta.semilla = esp_random() | 1u;
   juego.programar(ahora, BITO_JUEGO_MIN_MS, BITO_JUEGO_MAX_MS);
   if (!descanso.dormido() && Vida::estado().etapa != Vida::HUEVO)
     compania.entrarVigilia(Vida::estado().actividadMs, ahora, azarEntre);
@@ -2434,6 +2651,9 @@ void cambiarRutina(uint32_t ahora, bool ajuste, bool dormia) {
     poseJuego = {};
     juegoPendienteToque = false;
     bano.cancelar();
+    // De noche o en la siesta no sigue. La próxima se sortea de nuevo al despertar.
+    tormenta.fase = Tormenta::NADA;
+    tormenta.programada = false;
     // Si despierta al mediodía sin haber ido, que elija otro momento.
     if (!bano.hecho) bano.momento = -1;
     saludoPendiente = false;
@@ -2522,7 +2742,7 @@ void actualizarNacimiento(uint32_t ahora, bool nacio, bool editando) {
 
 void actualizarCrecimiento(uint32_t ahora) {
   const auto &f = Vida::estado();
-  const bool visible = !editor.abierto() && segundosLocales >= 0 && !bano.activo() &&
+  const bool visible = !editor.abierto() && segundosLocales >= 0 && !bano.activo() && !tormenta.activa() &&
                        descanso.etapa != Descanso::NOCHE && !descanso.siesta && !descanso.despertando;
   const int previo = crecimiento.oro;
   if (crecimiento.actualizar(ahora, f.etapa, f.transformacionPendiente(), visible))
@@ -2583,7 +2803,7 @@ void loop() {
     else {
       const bool libre = reaccion == REACCION_NADA && !saltando && !enTransicion &&
                          !animo.activo() && gesto == GESTO_NADA &&
-                         !bano.activo() && !momento.activo() && !cancionPendiente &&
+                         !bano.activo() && !momento.activo() && !tormenta.activa() && !cancionPendiente &&
                          !descanso.cabeceando && !saludoPendiente && AudioBito::permiteAutomatico(ahora);
       const Merienda::Fase previa = Merienda::escena().fase;
       Merienda::mutableEscena().actualizar(ahora, Vida::estado().actividadMs, Vida::estado().etapa, libre);
@@ -2703,7 +2923,10 @@ void loop() {
       compania.entrarVigilia(Vida::estado().actividadMs, ahora, azarEntre);
     if (vigiliaNormal) compania.actualizar(Vida::estado().actividadMs);
     atenderCambioModo(ahora);
-    if (vigiliaNormal) atenderSiesta(ahora);
+    if (vigiliaNormal) {
+      atenderTormenta(ahora);
+      atenderSiesta(ahora);
+    }
     if (vigiliaNormal && bano.actualizar(ahora, segundosLocales, banoLibre(ahora), azarEntre))
       atenderBano(ahora);
     // Un contacto, una planta o un cartel lo terminan sin apuro.
@@ -2715,6 +2938,7 @@ void loop() {
       if (momento.tipo == Momentos::ENTUSIASMO) AudioBito::cantar(CHIRP_HAPPY);
     }
     const bool escenaLibre = BITO_JUEGOS && vigiliaNormal && !descanso.cabeceando && !saludoPendiente && !bano.activo() && !momento.activo() &&
+        !tormenta.activa() &&
         descanso.etapa != Descanso::SOMNOLENCIA && !Bateria::baja() &&
         reaccion == REACCION_NADA && !mensajes.actual && !animo.activo() &&
         !Merienda::escena().frutaVisible() &&

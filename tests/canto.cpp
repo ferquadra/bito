@@ -14,6 +14,15 @@ int main() {
         assert(m.cantidad == 0);
         continue;
       }
+      if (tipo == TRUENO) {
+        // Rueda hacia abajo y se apaga. Suave frente a los trinos.
+        assert(m.cantidad == 4);
+        for (int j = 0; j < m.cantidad; ++j) {
+          assert(m.notas[j].finHz < m.notas[j].inicioHz && m.notas[j].finHz > 120);
+          assert(m.notas[j].amplitud <= 6600 && (!j || m.notas[j].amplitud < m.notas[j - 1].amplitud));
+        }
+        continue;
+      }
       if (tipo == AVISO_MACETA) {
         assert(m.cantidad == 5);
         int anterior = 0;

@@ -8,3 +8,11 @@ Ideas anotadas para más adelante. Ninguna está decidida ni en desarrollo.
 - **Estrella fugaz.** Que pase alguna noche, muy de vez en cuando.
 - **Cumpleaños.** Que lo festeje con una melodía propia.
 - **Canciones favoritas.** Que guarde las melodías inventadas que más gusten y las vuelva a cantar.
+
+## Más ocupaciones (segundo paso de la 1.8.7)
+
+Acordado con Fer: verlas después de probar el paseo y el libro. Que casi siempre se lo encuentre haciendo algo.
+
+- **Dibujar.** Una hoja y un lápiz. De a poco aparece un sol, una casita o una flor, y al final lo muestra.
+- **Torre de bloques.** Los apila de a uno. A veces se cae y empieza de nuevo.
+- **Cuidar la planta.** Que la riegue y la mire crecer.

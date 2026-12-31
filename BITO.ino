@@ -1,4 +1,4 @@
-// BITO 1.8.6 · mascota virtual | Waveshare ESP32-C6-Touch-LCD-1.54
+// BITO 1.8.7 · mascota virtual | Waveshare ESP32-C6-Touch-LCD-1.54
 // Vida autónoma, interacción táctil, mensajes y canto local.
 // Hall permanece intacto en ~/ESP32/Hall/. Sin red, captura ni microSD.
 
@@ -29,6 +29,7 @@
 #include "bito_merienda.h"
 #include "bito_brillo.h"
 #include "bito_tormenta.h"
+#include "bito_ocupacion.h"
 #include "bito_movimiento.h"
 #include "bito_paseo.h"
 #include "bito_recuerdos.h"
@@ -66,6 +67,8 @@ Inventiva::Taller taller;
 int estiloTaller = -1;
 Momentos::Estado momento;
 Tormenta::Estado tormenta;
+Ocupacion::Estado ocupacion;
+uint32_t cantidadLibros = 0;
 Tormenta::Copia copiaNubes;
 uint32_t proximaQueja = 0;
 uint8_t queja = 0;
@@ -145,6 +148,7 @@ class Lienzo : public GFXcanvas16 {
   int16_t origenY;
   int escala = 100;
   int corre = 0;  // BITO se aparta para dejarle lugar a la planta
+  int correVisible = 0;
   Lienzo(uint16_t w, uint16_t h) : GFXcanvas16(w, h), origenY(0) {}
 
   // Escalar solo al personaje, con los pies en el mismo suelo. El cartel,
@@ -675,7 +679,7 @@ bool banoLibre(uint32_t ahora) {
          !nacimiento.presentando && !crecimiento.activo && !Bateria::baja() && !juego.activo() &&
          !juegoPendienteToque && Merienda::escena().fase == Merienda::CALMA && !mensajes.actual &&
          reaccion == REACCION_NADA && !toqueAbajoAntes && !enTransicion && !saltando && !saltosRestantes &&
-         gesto == GESTO_NADA && !animo.activo() && !momento.activo() && !tormenta.activa() && !cancionPendiente &&
+         gesto == GESTO_NADA && !animo.activo() && !momento.activo() && !tormenta.activa() && !ocupacion.leyendo() && !cancionPendiente &&
          !paseo.enRegreso(ahora) && !descanso.cabeceando && !saludoPendiente &&
          !(celebraCargaHasta && ahora < celebraCargaHasta) && AudioBito::permiteAutomatico(ahora);
 }
@@ -728,7 +732,7 @@ void atenderSerial(uint32_t ahora) {
                     unsigned(animo.transcurrido), ensayoPensativo, felicidad);
       Serial.printf("escala=%u oro=%u creciendo=%d\n", unsigned(crecimiento.escala),
                     unsigned(crecimiento.oro), crecimiento.activo);
-      Serial.printf("BITO 1.8.6 ms=%u cuadros=%u max_ms=%u heap=%u min=%u bloque=%u "
+      Serial.printf("BITO 1.8.7 ms=%u cuadros=%u max_ms=%u heap=%u min=%u bloque=%u "
                     "touch=%d audio=%d carteles=%u visible=%d cantos_idle=%u rapido=%d juegos=%d\n",
                     unsigned(ahora), unsigned(cuadros), unsigned(intervaloMaximo),
                     unsigned(ESP.getFreeHeap()), unsigned(ESP.getMinFreeHeap()),
@@ -744,6 +748,9 @@ void atenderSerial(uint32_t ahora) {
                     unsigned(cantidadInventadas), taller.candidatas, unsigned(bano.fase), bano.hecho,
                     bano.momento);
       Serial.printf("momento=%u cancion_pendiente=%d\n", unsigned(momento.tipo), cancionPendiente);
+      Serial.printf("lugar=%d accion=%u libro=%u libros=%u libro_s=%d\n", int(ocupacion.x),
+                    unsigned(ocupacion.accion), unsigned(ocupacion.lectura), unsigned(cantidadLibros),
+                    int(int32_t(ocupacion.libroProximo - ahora) / 1000));
       Serial.printf("tormenta=%u golpes=%u tormentas=%u falta_s=%d\n", unsigned(tormenta.fase),
                     unsigned(tormenta.golpes), unsigned(cantidadTormentas),
                     int(int32_t(tormenta.proxima - ahora) / 1000));
@@ -790,7 +797,7 @@ void atenderSerial(uint32_t ahora) {
     if (c == '#') {
       if (editor.abierto() || descanso.dormido() || descanso.vigilia || descanso.cabeceando ||
           Vida::estado().etapa == Vida::HUEVO || nacimiento.presentando || bano.activo() || juego.activo() ||
-          tormenta.activa()) {
+          tormenta.activa() || ocupacion.leyendo()) {
         Serial.println("Siesta: ahora no se puede");
         continue;
       }
@@ -808,6 +815,22 @@ void atenderSerial(uint32_t ahora) {
         continue;
       } else empezarTormenta(ahora);
       Serial.printf("Tormenta fase=%u\n", unsigned(tormenta.fase));
+      continue;
+    }
+    // Libro de prueba. Con uno abierto, lo guarda.
+    if (c == '$') {
+      if (ocupacion.leyendo()) ocupacion.cerrarLibro(ahora);
+      else if (!banoLibre(ahora)) {
+        Serial.println("Libro: ahora no se puede");
+        continue;
+      } else abrirLibro(ahora);
+      Serial.printf("Libro %u\n", unsigned(ocupacion.lectura));
+      continue;
+    }
+    // Paseo de prueba.
+    if (c == '=') {
+      if (ocupacion.leyendo() || !banoLibre(ahora)) Serial.println("Paseo: ahora no se puede");
+      else ocupacion.pasear(ahora, topePaseo(), azarEntre);
       continue;
     }
     if (c == 'z') {
@@ -946,7 +969,7 @@ void atenderSiesta(uint32_t ahora) {
     return;
   }
   if (!descanso.tocaSiesta(ahora) || modoDemo || bano.activo() || juego.activo() || momento.activo() || tormenta.activa() ||
-      mensajes.actual || reaccion != REACCION_NADA || crecimiento.activo || cancionPendiente ||
+      ocupacion.leyendo() || mensajes.actual || reaccion != REACCION_NADA || crecimiento.activo || cancionPendiente ||
       Merienda::escena().fase == Merienda::COMIDA || digitalRead(BITO_PA_CTRL))
     return;
   empezarSiesta(ahora);
@@ -1034,6 +1057,16 @@ void actualizarToque(uint32_t ahora) {
     consumirContacto = toqueAbajoAntes = abajo;
     return;
   }
+  if (ocupacion.leyendo()) {
+    // El primer toque es para que guarde el libro. No cuenta como mimo.
+    if (abajo && !toqueAbajoAntes && ocupacion.lectura != Ocupacion::CIERRA) {
+      ocupacion.cerrarLibro(ahora);
+      compania.contacto(Vida::estado().actividadMs);
+      if (sonidoPermitido && !Bateria::baja()) AudioBito::cantar(CHIRP_CURIOUS, true);
+    }
+    consumirContacto = toqueAbajoAntes = abajo;
+    return;
+  }
   if (!bano.atiende()) {
     if (abajo && !toqueAbajoAntes) golpearBano(ahora);
     consumirContacto = toqueAbajoAntes = abajo;
@@ -1043,7 +1076,7 @@ void actualizarToque(uint32_t ahora) {
   const int pantallaX = x, pantallaY = y;
   if (abajo && !toqueAbajoAntes) inicioPantalla = {x, y};
   if (abajo) {
-    x = crecimiento.local(x - iround(corrimiento), BITO_CENTER_X);
+    x = crecimiento.local(x - lienzo->correVisible, BITO_CENTER_X);
     y = crecimiento.local(y, BITO_SOMBRA_Y);
   }
   if (Merienda::escena().aceptaFruta()) {
@@ -1282,7 +1315,7 @@ void aplicarVida(uint32_t ahora, Pose &p) {
   }
 
   const bool ocupado = animo.activo() || enTransicion || saltando || saltosRestantes > 0 || gesto != GESTO_NADA ||
-                       reaccion != REACCION_NADA || toqueAbajoAntes || juego.activo() || bano.activo() || momento.activo() || tormenta.activa();
+                       reaccion != REACCION_NADA || toqueAbajoAntes || juego.activo() || bano.activo() || momento.activo() || tormenta.activa() || ocupacion.ocupado();
   if (!ocupado && emocion != MUY_TRISTE && plazoCumplido(ahora, proximaCuriosidad)) {
     elegirCuriosidad(ahora);
   }
@@ -1420,7 +1453,7 @@ void actualizarAnimo(uint32_t ahora) {
                      reaccion != REACCION_NADA || enTransicion || saltando || saltosRestantes;
   const bool libre = !mensajes.actual && gesto == GESTO_NADA && curiosidad == CUR_NADA &&
                      !digitalRead(BITO_PA_CTRL) && !juego.activo() && !bano.activo() && !momento.activo() &&
-                     !tormenta.activa();
+                     !tormenta.activa() && !ocupacion.leyendo();
   if (prioridad) ensayoPensativo = false;
   if (ensayoPensativo && !pausa && libre) {
     animo.pensar(ahora, BITO_TRISTE_MIN_MS);
@@ -1496,6 +1529,173 @@ void aplicarMerienda(uint32_t ahora, Pose &p) {
       p.bocaAbierta = dt < Merienda::ACERCAR_MS + 1500 ? 0.55f : 0.f;
     }
   }
+}
+
+// Pasea, se entretiene o lee. Va después del ánimo y antes de las escenas.
+void aplicarOcupacion(uint32_t ahora, Pose &p) {
+  if (reaccion != REACCION_NADA) return;
+  if (ocupacion.caminando()) {
+    // Un pie y el otro, con el cuerpo que acompaña y la mirada adelante.
+    const float hacia = ocupacion.destino > ocupacion.x ? 1.f : -1.f;
+    const float fase = float(ahora % (Ocupacion::PASO_MS * 2)) / float(Ocupacion::PASO_MS);
+    const float onda = sinf(fase * float(M_PI));
+    p.pisoton = onda > 0.f ? onda * 0.75f : 0.f;
+    p.pisotonIzq = onda < 0.f ? -onda * 0.75f : 0.f;
+    p.bodyDY -= 4.f * fabsf(onda);
+    p.bodyDX += 2.6f * onda;
+    p.miradaX = lerpf(p.miradaX, 6.f * hacia, 0.9f);
+    p.hojaVaiven -= 3.f * hacia;
+    p.brazo = lerpf(p.brazo, 0.12f + 0.16f * onda, 0.8f);
+    p.brazoDer = -0.32f * onda;
+    return;
+  }
+  if (ocupacion.leyendo()) {
+    const float u = ocupacion.abierto(ahora);
+    const float ms = float(ahora - ocupacion.leeDesde);
+    // Lee de su izquierda a su derecha: para nosotros, de derecha a izquierda.
+    const float renglon = float(uint32_t(ms) % 2700) / 2700.f;
+    const float barre = renglon < 0.88f ? 1.f - 2.f * renglon / 0.88f : -1.f + 2.f * suave((renglon - 0.88f) / 0.12f);
+    p.ojoFeliz = p.ojoLlanto = p.llanto = 0.f;
+    p.miradaX = lerpf(p.miradaX, ocupacion.lectura == Ocupacion::LEE ? 5.5f * barre : 0.f, u);
+    p.miradaY = lerpf(p.miradaY, 4.5f, u);
+    p.brazo = lerpf(p.brazo, 0.05f, u);
+    p.hojaCaida = lerpf(p.hojaCaida, 0.15f, u);
+    p.ojoAbierto *= 1.f - 0.14f * u;
+    if (ocupacion.pausa != Ocupacion::LEYENDO) {
+      const float dt = float(ahora - ocupacion.pausaDesde);
+      const float k = suave(dt / 250.f) * suave((float(Ocupacion::PAUSA_MS) - dt) / 300.f);
+      if (ocupacion.pausa == Ocupacion::SE_ASOMBRA) {
+        p.asombro = 0.9f * k;
+        p.ojoAbierto = 1.f;
+        p.miradaX *= 1.f - k;
+        p.hojaAgite += 3.f * k * sinf(dt * 0.02f);
+        p.hojaCaida *= 1.f - k;
+        if (dt < 380.f) p.bodyDY -= 7.f * sinf(dt / 380.f * float(M_PI));
+      } else if (ocupacion.pausa == Ocupacion::SE_RIE) {
+        p.ojoFeliz = k > 0.4f ? 1.f : 0.f;
+        p.ojoAbierto = 1.f;
+        p.bodyDY += 2.2f * sinf(dt * 0.024f) * k;
+        p.hojaAgite += 3.f * sinf(dt * 0.024f) * k;
+      } else if (ocupacion.pausa == Ocupacion::BOSTEZA) {
+        p.ojoAbierto *= 1.f - 0.9f * k;
+        p.bodyDY -= 5.f * k;
+        p.squashY *= 1.f + 0.03f * k;
+        p.hojaCaida = lerpf(p.hojaCaida, 0.7f, k);
+      } else {
+        // Espía por encima del libro.
+        p.miradaX *= 1.f - k;
+        p.miradaY = lerpf(p.miradaY, -1.f, k);
+        p.ojoAbierto = lerpf(p.ojoAbierto, 1.f, k);
+        p.bodyDY -= 4.f * k;
+      }
+    }
+    return;
+  }
+  if (ocupacion.accion == Ocupacion::NADA || ocupacion.accion == Ocupacion::CAMINA) return;
+  const float ms = float(ahora - ocupacion.desde);
+  const float u = suave(ms / 600.f) * suave((float(ocupacion.dura) - ms) / 600.f);
+  const float lado = float(ocupacion.lado);
+  if (ocupacion.accion == Ocupacion::ASOMA) {
+    // Estira el cuerpo hacia afuera de la pantalla y espía.
+    const float vaiven = sinf(ms * 0.0022f);
+    p.bodyDX += lado * (13.f + 3.f * vaiven) * u;
+    p.miradaX = lerpf(p.miradaX, 7.f * lado, u);
+    p.miradaY = lerpf(p.miradaY, -1.5f * vaiven, u);
+    p.asombro = 0.3f * u;
+    p.hojaVaiven += 5.f * lado * u;
+    if (lado > 0.f) p.pisotonIzq = 0.6f * u;
+    else p.pisoton = 0.6f * u;
+  } else if (ocupacion.accion == Ocupacion::HAMACA) {
+    // Se mece de un pie al otro, como con una música en la cabeza.
+    const float onda = sinf(ms * 2.f * float(M_PI) / 1900.f);
+    p.bodyDX += 8.f * onda * u;
+    p.hojaVaiven += 5.f * sinf(ms * 2.f * float(M_PI) / 1900.f - 0.7f) * u;
+    p.pisoton = fmaxf(0.f, -onda - 0.3f) * 0.7f * u;
+    p.pisotonIzq = fmaxf(0.f, onda - 0.3f) * 0.7f * u;
+    p.brazo = lerpf(p.brazo, 0.22f + 0.1f * onda, u);
+    p.brazoDer = -0.2f * onda * u;
+    p.miradaX += 2.5f * onda * u;
+  } else if (ocupacion.accion == Ocupacion::ZAPATEA) {
+    // Marca el compás con un pie y la cabeza: tres golpes y un silencio.
+    const float compas = float(uint32_t(ms) % 2200);
+    const float golpe = compas < 1650.f ? fabsf(sinf(compas * float(M_PI) / 550.f)) : 0.f;
+    if (lado > 0.f) p.pisoton = golpe * u;
+    else p.pisotonIzq = golpe * u;
+    p.bodyDY += 2.4f * golpe * u;
+    p.hojaAgite += 2.5f * golpe * u;
+    p.miradaX += 2.f * lado * u;
+    p.bocaCurva = lerpf(p.bocaCurva, 1.f, 0.6f * u);
+  } else if (ocupacion.accion == Ocupacion::MIRA) {
+    // Sigue algo que solo él ve. Con una planta al lado, la mira a ella.
+    if (Merienda::escena().frutaVisible()) {
+      p.miradaX = lerpf(p.miradaX, 6.5f, u);
+      p.miradaY = lerpf(p.miradaY, 2.f * sinf(ms * 0.0016f), u);
+      p.bodyDX += 5.f * u;
+      p.asombro = 0.2f * u;
+    } else {
+      p.miradaX = lerpf(p.miradaX, 6.f * sinf(ms * 0.0017f) * lado, u);
+      p.miradaY = lerpf(p.miradaY, -3.5f + 2.f * sinf(ms * 0.0041f), u);
+      p.bodyDX += 4.f * sinf(ms * 0.0017f - 0.4f) * lado * u;
+      p.hojaVaiven += 3.f * sinf(ms * 0.0017f) * lado * u;
+    }
+  } else if (ocupacion.accion == Ocupacion::ESTIRA) {
+    const float t = ms / float(ocupacion.dura), sube = sinf(clampf(t, 0.f, 1.f) * float(M_PI));
+    p.brazo = lerpf(p.brazo, 1.f, sube);
+    p.squashY *= 1.f + 0.05f * sube;
+    p.squashX *= 1.f - 0.03f * sube;
+    p.bodyDY -= 5.f * sube;
+    p.ojoAbierto *= 1.f - 0.95f * suave((sube - 0.45f) / 0.3f);
+    p.hojaCaida *= 1.f - sube;
+  }
+}
+
+// Alcance del paseo: grande casi llena la pantalla.
+float topePaseo() { return lerpf(52.f, 32.f, clampf((float(crecimiento.escala) - 75.f) / 25.f, 0.f, 1.f)); }
+
+void atenderOcupacion(uint32_t ahora, bool vigilia) {
+  // Una escena que usa el centro lo trae caminando.
+  const bool escena = juego.activo() || bano.activo() || tormenta.activa() || crecimiento.activo;
+  const bool planta = Merienda::escena().frutaVisible();
+  if ((escena || planta) && fabsf(ocupacion.destino) > 0.1f) ocupacion.irAlCentro();
+  const Emocion visible = animo.visible(emocion);
+  const bool base = vigilia && !descanso.cabeceando && !descanso.despertando && !saludoPendiente &&
+                    !Bateria::baja() && !modoDemo && !momento.activo() && !juegoPendienteToque &&
+                    reaccion == REACCION_NADA && !toqueAbajoAntes && !enTransicion && !saltando &&
+                    !saltosRestantes && !animo.activo() && visible != TRISTE && visible != MUY_TRISTE;
+  const bool libre = base && !escena && gesto == GESTO_NADA && curiosidad == CUR_NADA &&
+                     descanso.etapa != Descanso::SOMNOLENCIA && Merienda::escena().fase != Merienda::COMIDA;
+  // Un dedo encima lo detiene donde esté, salvo que lo llame una escena.
+  if ((toqueAbajoAntes || reaccion != REACCION_NADA) && !escena && !planta && ocupacion.caminando())
+    ocupacion.frenar(ahora, azarEntre);
+  ocupacion.actualizar(ahora, libre, planta, topePaseo(), azarEntre);
+
+  if (!ocupacion.libroProgramado)
+    ocupacion.programarLibro(ahora, BITO_LIBRO_PRIMERO_MIN_MS, BITO_LIBRO_PRIMERO_MAX_MS, azarEntre);
+  if (ocupacion.leyendo()) {
+    // El baño no espera, y una pena o la batería tampoco.
+    const bool leReclama = !bano.hecho && bano.momento >= 0 && segundosLocales >= bano.momento;
+    if (leReclama || Bateria::baja() || descanso.etapa == Descanso::SOMNOLENCIA || visible == MUY_TRISTE)
+      ocupacion.cerrarLibro(ahora);
+    if (ocupacion.leer(ahora, azarEntre)) {
+      if (ocupacion.terminado) mensajes.pedirExacta(FRASE_CUENTO, ahora, Carga::visible(), 8000);
+      ocupacion.programarLibro(ahora, BITO_LIBRO_MIN_MS, BITO_LIBRO_MAX_MS, azarEntre);
+      // Después de estar sentado un rato, tiene ganas de jugar.
+      juego.programar(ahora, BITO_JUEGO_MIN_MS / 8, BITO_JUEGO_MIN_MS / 3);
+      proximaCuriosidad = ahora + esperaCuriosidad();
+      proximoGesto = ahora + esperaGesto();
+    }
+    return;
+  }
+  if (BITO_LIBRO && ocupacion.venceLibro(ahora) && libre && !ocupacion.caminando() && !mensajes.actual &&
+      !cancionPendiente && Merienda::escena().fase == Merienda::CALMA)
+    abrirLibro(ahora);
+}
+
+void abrirLibro(uint32_t ahora) {
+  ocupacion.abrirLibro(ahora, azarEntre);
+  curiosidad = CUR_NADA;
+  miradaPedidoX = miradaPedidoY = tiltPedido = 0.f;
+  ++cantidadLibros;
 }
 
 // Curioso con las nubes, asustado con lo gris, enojado con la lluvia.
@@ -1849,6 +2049,7 @@ void actualizarAnimacion(uint32_t ahora) {
   }
 
   aplicarRutina(ahora, p);
+  aplicarOcupacion(ahora, p);
   aplicarMerienda(ahora, p);
   aplicarBano(ahora, p);
   aplicarMomento(ahora, p);
@@ -2085,7 +2286,7 @@ void actualizarMensajesYCanto(uint32_t ahora) {
   const Compania::Plazos plazos = Compania::plazosDe(compania.modo);
   mensajes.fijarPausa(plazos.cartelMin, plazos.cartelMax);
   const bool pideHambre = Merienda::escena().pideFrase(Vida::estado().actividadMs, Vida::estado().etapa);
-  mensajes.actualizar(ahora, visible, ocupado, azarEntre,
+  mensajes.actualizar(ahora, visible, ocupado || ocupacion.leyendo(), azarEntre,
                       descanso.etapa == Descanso::SOMNOLENCIA, Bateria::baja(),
                       Vida::estado().etapa, Vida::estado().edadEtapa(),
                       pideHambre,
@@ -2180,7 +2381,9 @@ void dibujarCartel(Adafruit_GFX &g) {
   const int borde = cartelY + BITO_CARTEL_ALTO - 1;
   g.fillRoundRect(centro - ancho / 2, cartelY, ancho,
                   BITO_CARTEL_ALTO, BITO_CARTEL_RADIO, C_CARTEL[0]);
-  g.fillTriangle(centro - 7, borde, centro + 7, borde, centro, borde + BITO_CARTEL_COLA, C_CARTEL[0]);
+  // La punta del globo lo señala aunque esté a un costado.
+  const int punta = clampi(BITO_CENTER_X + lienzo->correVisible, centro - ancho / 2 + 18, centro + ancho / 2 - 18);
+  g.fillTriangle(punta - 7, borde, punta + 7, borde, punta, borde + BITO_CARTEL_COLA, C_CARTEL[0]);
 
   dibujarTexto(g, mensajes.linea, cartelY);
 }
@@ -2235,13 +2438,14 @@ void acomodarBito() {
                       Vida::estado().etapa != Vida::HUEVO;
   corrimiento += ((planta ? -24.f - 4.f * (crecimiento.escala - 75) / 25.f : 0.f) - corrimiento) * 0.1f;
   if (!planta && corrimiento > -0.5f) corrimiento = 0.f;
-  lienzo->corre = iround(corrimiento) + bano.lugar(ultimoCuadro) +
+  lienzo->corre = iround(corrimiento) + iround(ocupacion.x) + bano.lugar(ultimoCuadro) +
                   iround(tormenta.corrida(ultimoCuadro) * (crecimiento.escala < 90 ? 52.f : 34.f));
   static_assert(Tormenta::Copia::ANCHO * Tormenta::Copia::ALTO <= Plantas::Copia::ANCHO * Plantas::Copia::ALTURA,
                 "Las nubes deben entrar en la copia de la planta");
   copiaNubes.pixeles = planta ? nullptr : copiaPlanta.pixeles;
   if (tormenta.activa()) copiaPlanta.planta = 0;
   copiaNubes.renovar(tormenta, ultimoCuadro, C_FONDO);
+  lienzo->correVisible = bano.ausente() ? 0 : lienzo->corre;
   if (planta) copiaPlanta.renovar(Merienda::escena(), ultimoCuadro, C_FONDO, C_SOMBRA);
   Merienda::mutableEscena().bocaX = BITO_CENTER_X + lienzo->corre;
   Merienda::mutableEscena().bocaY = BITO_SOMBRA_Y - (BITO_SOMBRA_Y - 168) * int(crecimiento.escala) / 100;
@@ -2267,7 +2471,7 @@ void dibujarBito(Lienzo &g, const Pose &p) {
   g.fillEllipse(BITO_CENTER_X, BITO_SOMBRA_Y, iround(68.f * p.sombra), iround(8.f * p.sombra),
                 C_SOMBRA);
 
-  dibujarPie(g, iround(bitoX(86.f, 0.f)), iround(bitoY(202.f, 0.f)));
+  dibujarPie(g, iround(bitoX(86.f, 0.f)), iround(bitoY(202.f, 0.f) - 9.f * p.pisotonIzq));
   dibujarPie(g, iround(bitoX(154.f, 0.f)), iround(bitoY(202.f, 0.f) - 9.f * p.pisoton));
 
   dibujarBrazo(g, -1.f, p, cx);
@@ -2446,7 +2650,7 @@ void actualizarCinta(uint32_t ahora) {
 }
 
 void atenderCargaCompleta(uint32_t ahora) {
-  if (bano.activo() || tormenta.activa()) return;  // festeja después
+  if (bano.activo() || tormenta.activa() || ocupacion.leyendo()) return;  // festeja después
   if (!Carga::consumirCelebracion()) return;
   if (descanso.dormido() || !sonidoPermitido || segundosLocales < 0) return;
   if (Vida::estado().etapa == Vida::HUEVO) {
@@ -2483,6 +2687,12 @@ void presentarCuadro() {
       lienzo->escala = 100;
       lienzo->corre = 0;
       dibujarBano(*lienzo, ultimoCuadro);
+      if (ocupacion.leyendo()) {
+        const float e = float(crecimiento.escala) / 100.f;
+        Objetos::Tela tela{lienzo->getBuffer(), lienzo->width(), lienzo->height(), lienzo->origenY};
+        Ocupacion::dibujarLibro(tela, ocupacion, ultimoCuadro, float(BITO_CENTER_X + corre) + poseVisible.bodyDX * e,
+                                float(BITO_SOMBRA_Y) - 2.f * e, e, poseVisible.bodyDY, C_CUERPO, C_CONTORNO);
+      }
       dibujarPlanta(*lienzo, ultimoCuadro);
       if (!poseJuego.detras) dibujarJuego(*lienzo);
       if (tormenta.activa()) {
@@ -2654,6 +2864,7 @@ void cambiarRutina(uint32_t ahora, bool ajuste, bool dormia) {
     // De noche o en la siesta no sigue. La próxima se sortea de nuevo al despertar.
     tormenta.fase = Tormenta::NADA;
     tormenta.programada = false;
+    ocupacion.olvidar();
     // Si despierta al mediodía sin haber ido, que elija otro momento.
     if (!bano.hecho) bano.momento = -1;
     saludoPendiente = false;
@@ -2742,7 +2953,7 @@ void actualizarNacimiento(uint32_t ahora, bool nacio, bool editando) {
 
 void actualizarCrecimiento(uint32_t ahora) {
   const auto &f = Vida::estado();
-  const bool visible = !editor.abierto() && segundosLocales >= 0 && !bano.activo() && !tormenta.activa() &&
+  const bool visible = !editor.abierto() && segundosLocales >= 0 && !bano.activo() && !tormenta.activa() && !ocupacion.leyendo() &&
                        descanso.etapa != Descanso::NOCHE && !descanso.siesta && !descanso.despertando;
   const int previo = crecimiento.oro;
   if (crecimiento.actualizar(ahora, f.etapa, f.transformacionPendiente(), visible))
@@ -2803,7 +3014,7 @@ void loop() {
     else {
       const bool libre = reaccion == REACCION_NADA && !saltando && !enTransicion &&
                          !animo.activo() && gesto == GESTO_NADA &&
-                         !bano.activo() && !momento.activo() && !tormenta.activa() && !cancionPendiente &&
+                         !bano.activo() && !momento.activo() && !tormenta.activa() && !ocupacion.leyendo() && !cancionPendiente &&
                          !descanso.cabeceando && !saludoPendiente && AudioBito::permiteAutomatico(ahora);
       const Merienda::Fase previa = Merienda::escena().fase;
       Merienda::mutableEscena().actualizar(ahora, Vida::estado().actividadMs, Vida::estado().etapa, libre);
@@ -2927,6 +3138,7 @@ void loop() {
       atenderTormenta(ahora);
       atenderSiesta(ahora);
     }
+    atenderOcupacion(ahora, vigiliaNormal);
     if (vigiliaNormal && bano.actualizar(ahora, segundosLocales, banoLibre(ahora), azarEntre))
       atenderBano(ahora);
     // Un contacto, una planta o un cartel lo terminan sin apuro.
@@ -2938,7 +3150,7 @@ void loop() {
       if (momento.tipo == Momentos::ENTUSIASMO) AudioBito::cantar(CHIRP_HAPPY);
     }
     const bool escenaLibre = BITO_JUEGOS && vigiliaNormal && !descanso.cabeceando && !saludoPendiente && !bano.activo() && !momento.activo() &&
-        !tormenta.activa() &&
+        !tormenta.activa() && !ocupacion.leyendo() &&
         descanso.etapa != Descanso::SOMNOLENCIA && !Bateria::baja() &&
         reaccion == REACCION_NADA && !mensajes.actual && !animo.activo() &&
         !Merienda::escena().frutaVisible() &&
@@ -2947,7 +3159,8 @@ void loop() {
         gesto == GESTO_NADA && !toqueAbajoAntes;
     if (juegoPendienteToque && reaccion == REACCION_NADA) {
       juegoPendienteToque = false;
-      if (escenaLibre && !juego.activo()) empezarJuego(ahora);
+      // Si está a un costado, primero vuelve al centro.
+      if (escenaLibre && !juego.activo()) juego.proximo = ahora;
     }
     if (juego.activo()) {
       // El audio no lo corta: el trino con que empieza también es sonido.
@@ -2962,7 +3175,8 @@ void loop() {
       }
     } else if (escenaLibre && !cancionPendiente && AudioBito::permiteAutomatico(ahora) &&
                plazoCumplido(ahora, juego.proximo)) {
-      empezarJuego(ahora);
+      if (ocupacion.centrado()) empezarJuego(ahora);
+      else ocupacion.irAlCentro();
     }
   }
   const uint32_t intervalo = ahora - ultimoCuadro;

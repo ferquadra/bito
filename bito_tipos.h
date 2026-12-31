@@ -40,6 +40,7 @@ struct Pose {
   float asombro = 0.f;   // agranda los ojos
   float enojo = 0.f;     // cejas fruncidas
   float pisoton = 0.f;   // levanta un pie
+  float pisotonIzq = 0.f;
   float rubor = 0.f;     // agranda y enciende las mejillas
   float brazoDer = 0.f;  // alza extra del brazo derecho de la pantalla
 };

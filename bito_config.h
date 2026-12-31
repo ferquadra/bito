@@ -2,7 +2,7 @@
 
 #include <stdint.h>
 
-// BITO 1.8.6 · configuración para uso normal.
+// BITO 1.8.7 · configuración para uso normal.
 // Ajustar acá después de mirar la pantalla real.
 
 constexpr int BITO_CENTER_X = 120;
@@ -112,6 +112,12 @@ constexpr uint32_t BITO_RECIEN_CANTO_MS = BITO_FAST_TEST ? 10000 : 120000;
 constexpr uint32_t BITO_TENUE_MS = BITO_FAST_TEST ? 60000 : 2UL * 3600000;
 constexpr int BITO_BRILLO_TENUE = 90;  // de 255: cerca de un tercio
 constexpr uint32_t BITO_SIESTA_MS = BITO_FAST_TEST ? 120000 : 4UL * 3600000;
+// Lectura: cuánto dura si nadie lo toca y cada cuánto saca un libro.
+constexpr uint32_t BITO_LIBRO_MS = BITO_FAST_TEST ? 30000 : 15UL * 60000;
+constexpr uint32_t BITO_LIBRO_PRIMERO_MIN_MS = BITO_FAST_TEST ? 15000 : 12UL * 60000;
+constexpr uint32_t BITO_LIBRO_PRIMERO_MAX_MS = BITO_FAST_TEST ? 30000 : 30UL * 60000;
+constexpr uint32_t BITO_LIBRO_MIN_MS = BITO_FAST_TEST ? 40000 : 50UL * 60000;
+constexpr uint32_t BITO_LIBRO_MAX_MS = BITO_FAST_TEST ? 60000 : 80UL * 60000;
 // Tormenta: cuánto llueve si nadie la corta y cada cuánto puede venir.
 constexpr uint32_t BITO_TORMENTA_MS = 10UL * 60000;
 constexpr uint32_t BITO_TORMENTA_PRIMERA_MIN_MS = BITO_FAST_TEST ? 40000 : 60UL * 60000;
@@ -156,6 +162,7 @@ constexpr bool BITO_JUEGO_PELOTA = true;
 constexpr bool BITO_JUEGO_BURBUJAS = true;
 constexpr bool BITO_JUEGO_AVION = true;
 constexpr bool BITO_JUEGO_TORMENTA = true;
+constexpr bool BITO_LIBRO = true;
 constexpr uint32_t BITO_MENSAJE_ANIM_MS = 300;
 constexpr int BITO_CARTEL_ANCHO = 224;
 constexpr int BITO_CARTEL_ALTO = 32;

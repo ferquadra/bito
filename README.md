@@ -10,6 +10,7 @@ Cada BITO tiene su propio color, su carácter y hasta una manera particular de c
 
 - **Dale unos mimos.** Deslizá el dedo sobre su cabeza y mirá cómo cierra los ojos. Si querés verlo levantar los bracitos de alegría, probá hacerle cosquillas en la panza.
 - **Compartí la merienda.** Cuando le da hambre, aparece una maceta. Dejá que crezca la planta y tocá la manzana para dársela. ¡Fijate cómo se la come en dos mordisquitos!
+- **Miralo pasear.** Camina de un lado a otro, espía por el borde, se hamaca y cada tanto lee un libro. Si lo tocás, lo guarda para estar con vos.
 - **Sacalo de la tormenta.** Cuando se nubla, se asusta y se enoja con la lluvia. Tres toques en la pantalla y vuelve el sol.
 - **Llevalo de paseo.** BITO siente el movimiento. Cuando vuelven a descansar, puede festejar la aventura con una sonrisa.
 - **Escuchalo cantar.** Cada BITO tiene tres melodías propias y ocho maneras de interpretar cada una. Entre los trinos cortitos, de vez en cuando se larga a cantar una canción entera.

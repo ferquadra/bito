@@ -38,6 +38,9 @@ struct Estado {
   Pausa pausa = LEYENDO;
   uint32_t pausaDesde = 0, pausaProxima = 0;
   uint8_t tapa = 0;
+  uint32_t versoProximo = 0, versoDesde = 0;
+  bool comentado = false;
+  uint16_t versos = 0;            // en esta lectura
 
   bool leyendo() const { return lectura != GUARDADO; }
   bool caminando() const { return fabsf(destino - x) > 0.6f; }
@@ -72,6 +75,8 @@ struct Estado {
     libroDesde = ahora;
     terminado = false;
     paginas = 0;
+    versos = 0;
+    versoDesde = 0;
     paginaDesde = 0;
     pausa = LEYENDO;
     tapa = uint8_t((tapa + azar(1, TAPAS - 1)) % TAPAS);
@@ -92,12 +97,20 @@ struct Estado {
     proxima = 0;
   }
 
+  // Hace una mueca un rato después de leer algo.
+  void comentar(uint32_t ahora, Pausa cual) {
+    if (lectura != LEE || pausa != LEYENDO || paginaDesde) return;
+    pausa = cual;
+    pausaDesde = ahora;
+  }
+
   // Devuelve true cuando terminó de guardar el libro.
   bool leer(uint32_t ahora, Azar azar) {
     const uint32_t dt = ahora - libroDesde;
     if (lectura == SACA && dt >= SACA_MS) {
       lectura = LEE;
       leeDesde = ahora;
+      versoProximo = ahora + BITO_VERSO_PRIMERO_MS;
       paginaProxima = ahora + azar(16000, 30000);
       pausaProxima = ahora + azar(35000, 80000);
     } else if (lectura == LEE) {

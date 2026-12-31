@@ -16,3 +16,7 @@ Acordado con Fer: verlas después de probar el paseo y el libro. Que casi siempr
 - **Dibujar.** Una hoja y un lápiz. De a poco aparece un sol, una casita o una flor, y al final lo muestra.
 - **Torre de bloques.** Los apila de a uno. A veces se cae y empieza de nuevo.
 - **Cuidar la planta.** Que la riegue y la mire crecer.
+
+## Palabras propias en los versitos
+
+- Sumar nombres, comidas o cosas de la casa que elijan Fer y Joaquín. Van en las tablas de `bito_versos.h`, con su género y su familia.

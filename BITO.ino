@@ -1,4 +1,4 @@
-// BITO 1.8.7 · mascota virtual | Waveshare ESP32-C6-Touch-LCD-1.54
+// BITO 1.8.8 · mascota virtual | Waveshare ESP32-C6-Touch-LCD-1.54
 // Vida autónoma, interacción táctil, mensajes y canto local.
 // Hall permanece intacto en ~/ESP32/Hall/. Sin red, captura ni microSD.
 
@@ -30,6 +30,7 @@
 #include "bito_brillo.h"
 #include "bito_tormenta.h"
 #include "bito_ocupacion.h"
+#include "bito_versos.h"
 #include "bito_movimiento.h"
 #include "bito_paseo.h"
 #include "bito_recuerdos.h"
@@ -68,7 +69,9 @@ int estiloTaller = -1;
 Momentos::Estado momento;
 Tormenta::Estado tormenta;
 Ocupacion::Estado ocupacion;
-uint32_t cantidadLibros = 0;
+uint32_t cantidadLibros = 0, cantidadVersos = 0;
+Versos::Inventor versos;
+const Frase fraseVerso{versos.texto, ESPONTANEA, CUALQUIERA, GENERAL, AVISO};
 Tormenta::Copia copiaNubes;
 uint32_t proximaQueja = 0;
 uint8_t queja = 0;
@@ -732,7 +735,7 @@ void atenderSerial(uint32_t ahora) {
                     unsigned(animo.transcurrido), ensayoPensativo, felicidad);
       Serial.printf("escala=%u oro=%u creciendo=%d\n", unsigned(crecimiento.escala),
                     unsigned(crecimiento.oro), crecimiento.activo);
-      Serial.printf("BITO 1.8.7 ms=%u cuadros=%u max_ms=%u heap=%u min=%u bloque=%u "
+      Serial.printf("BITO 1.8.8 ms=%u cuadros=%u max_ms=%u heap=%u min=%u bloque=%u "
                     "touch=%d audio=%d carteles=%u visible=%d cantos_idle=%u rapido=%d juegos=%d\n",
                     unsigned(ahora), unsigned(cuadros), unsigned(intervaloMaximo),
                     unsigned(ESP.getFreeHeap()), unsigned(ESP.getMinFreeHeap()),
@@ -748,8 +751,8 @@ void atenderSerial(uint32_t ahora) {
                     unsigned(cantidadInventadas), taller.candidatas, unsigned(bano.fase), bano.hecho,
                     bano.momento);
       Serial.printf("momento=%u cancion_pendiente=%d\n", unsigned(momento.tipo), cancionPendiente);
-      Serial.printf("lugar=%d accion=%u libro=%u libros=%u libro_s=%d\n", int(ocupacion.x),
-                    unsigned(ocupacion.accion), unsigned(ocupacion.lectura), unsigned(cantidadLibros),
+      Serial.printf("lugar=%d accion=%u libro=%u libros=%u versos=%u libro_s=%d\n", int(ocupacion.x),
+                    unsigned(ocupacion.accion), unsigned(ocupacion.lectura), unsigned(cantidadLibros), unsigned(cantidadVersos),
                     int(int32_t(ocupacion.libroProximo - ahora) / 1000));
       Serial.printf("tormenta=%u golpes=%u tormentas=%u falta_s=%d\n", unsigned(tormenta.fase),
                     unsigned(tormenta.golpes), unsigned(cantidadTormentas),
@@ -815,6 +818,12 @@ void atenderSerial(uint32_t ahora) {
         continue;
       } else empezarTormenta(ahora);
       Serial.printf("Tormenta fase=%u\n", unsigned(tormenta.fase));
+      continue;
+    }
+    // Diez versitos por serie, sin mostrarlos.
+    if (c == '&') {
+      for (int k = 0; k < 10; ++k)
+        if (mensajes.actual != &fraseVerso && inventarVerso()) Serial.println(versos.texto);
       continue;
     }
     // Libro de prueba. Con uno abierto, lo guarda.
@@ -1561,6 +1570,13 @@ void aplicarOcupacion(uint32_t ahora, Pose &p) {
     p.brazo = lerpf(p.brazo, 0.05f, u);
     p.hojaCaida = lerpf(p.hojaCaida, 0.15f, u);
     p.ojoAbierto *= 1.f - 0.14f * u;
+    // Lee en voz alta: el cuerpo acompaña las sílabas del comienzo.
+    const float voz = float(ahora - ocupacion.versoDesde);
+    if (ocupacion.versoDesde && voz < 2600.f && ocupacion.lectura == Ocupacion::LEE) {
+      const float k = suave(voz / 200.f) * suave((2600.f - voz) / 400.f);
+      p.bodyDY -= 2.6f * fabsf(sinf(voz * 0.0105f)) * k;
+      p.hojaAgite += 2.4f * sinf(voz * 0.021f) * k;
+    }
     if (ocupacion.pausa != Ocupacion::LEYENDO) {
       const float dt = float(ahora - ocupacion.pausaDesde);
       const float k = suave(dt / 250.f) * suave((float(Ocupacion::PAUSA_MS) - dt) / 300.f);
@@ -1676,6 +1692,7 @@ void atenderOcupacion(uint32_t ahora, bool vigilia) {
     const bool leReclama = !bano.hecho && bano.momento >= 0 && segundosLocales >= bano.momento;
     if (leReclama || Bateria::baja() || descanso.etapa == Descanso::SOMNOLENCIA || visible == MUY_TRISTE)
       ocupacion.cerrarLibro(ahora);
+    leerVersos(ahora);
     if (ocupacion.leer(ahora, azarEntre)) {
       if (ocupacion.terminado) mensajes.pedirExacta(FRASE_CUENTO, ahora, Carga::visible(), 8000);
       ocupacion.programarLibro(ahora, BITO_LIBRO_MIN_MS, BITO_LIBRO_MAX_MS, azarEntre);
@@ -1689,6 +1706,35 @@ void atenderOcupacion(uint32_t ahora, bool vigilia) {
   if (BITO_LIBRO && ocupacion.venceLibro(ahora) && libre && !ocupacion.caminando() && !mensajes.actual &&
       !cancionPendiente && Merienda::escena().fase == Merienda::CALMA)
     abrirLibro(ahora);
+}
+
+bool inventarVerso() {
+  return versos.inventar(azarEntre, [](const char *t) { return mensajes.cabe(t, Carga::visible()); });
+}
+
+// Lee en voz alta: un trino con la primera frase y las demás en silencio.
+void leerVersos(uint32_t ahora) {
+  if (mensajes.actual == &fraseVerso) {
+    if (ocupacion.lectura != Ocupacion::LEE) mensajes.ocultar(ahora, azarEntre);
+    // Una de cada cuatro le da risa, o te mira para ver si te gustó.
+    else if (!ocupacion.comentado && ahora - ocupacion.versoDesde > 5000) {
+      ocupacion.comentado = true;
+      if (azarEntre(1, 4) == 1) ocupacion.comentar(ahora, azarEntre(0, 1) ? Ocupacion::SE_RIE : Ocupacion::TE_MIRA);
+    }
+    return;
+  }
+  if (!BITO_VERSOS || ocupacion.lectura != Ocupacion::LEE || mensajes.actual ||
+      !plazoCumplido(ahora, ocupacion.versoProximo) || digitalRead(BITO_PA_CTRL))
+    return;
+  // Si ya debía una canción, primero canta y después sigue leyendo.
+  if (ocupacion.versos && sonidoPermitido && compania.venceCanto(ahora)) return;
+  if (!inventarVerso() || !mensajes.pedirExacta(fraseVerso, ahora, Carga::visible(), BITO_VERSO_DURA_MS)) return;
+  ocupacion.versoDesde = ahora;
+  ocupacion.comentado = false;
+  ocupacion.versoProximo = ahora + BITO_VERSO_DURA_MS + azarEntre(BITO_VERSO_PAUSA_MIN_MS, BITO_VERSO_PAUSA_MAX_MS);
+  if (!ocupacion.versos && sonidoPermitido && !Bateria::baja()) AudioBito::cantar(CHIRP_HAPPY);
+  ++ocupacion.versos;
+  ++cantidadVersos;
 }
 
 void abrirLibro(uint32_t ahora) {

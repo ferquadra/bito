@@ -19,7 +19,7 @@ Acordado con Fer: verlas después de probar el paseo y el libro. Que casi siempr
 
 ## Palabras propias en los versitos
 
-- Sumar nombres, comidas o cosas de la casa que elijan Fer y Joaquín. Van en las tablas de `bito_versos.h`, con su género y su familia.
+- Sumar nombres, comidas o cosas de la casa que elija la familia. Van en las tablas de `bito_versos.h`, con su género y su familia.
 
 ## Los regalos guardados
 

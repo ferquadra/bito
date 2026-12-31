@@ -1,6 +1,6 @@
 # BITO 1.8.9 · Regalos con el botón «+»
 
-Joaquín pidió que, al apretar el botón «+» de la derecha, le caiga un regalo a BITO desde ese lado. Incluye los versitos de la 1.8.8, que no se cargó por separado. **No está compilada para la placa ni cargada.**
+Un pedido especial: que, al apretar el botón «+» de la derecha, le caiga un regalo a BITO desde ese lado. Incluye los versitos de la 1.8.8, que no se cargó por separado. **No está compilada para la placa ni cargada.**
 
 ## Cómo es
 

@@ -1,0 +1,346 @@
+#pragma once
+
+#include <math.h>
+#include <stdint.h>
+#include "bito_config.h"
+#include "bito_objetos.h"
+
+// Con el botón «+» cae un paquete desde la derecha. Tiembla, le
+// salta la tapa y sale una sorpresa. BITO la recibe, dice «¡Gracias!» entre
+// líneas de colores y la guarda.
+namespace Regalos {
+using Objetos::Marco;
+using Objetos::Punto;
+using Objetos::Tela;
+using Azar = uint32_t (*)(uint32_t, uint32_t);
+
+enum Tipo : uint8_t { PEON, CABALLITO, AUTITO, BARQUITO, CORAZON, ESTRELLA, TIPOS };
+enum Fase : uint8_t { NADA, CAE, TIEMBLA, ABRE, MUESTRA, GUARDA };
+enum Suceso : uint8_t { NINGUNO, TOCA_PISO, SE_ABRE, AGRADECE, GUARDADO };
+
+constexpr uint32_t CAE_MS = 1350, TIEMBLA_MS = 1000, ABRE_MS = 1100, MUESTRA_MS = 4300, GUARDA_MS = 650;
+constexpr int COLA = 3;
+constexpr float PISO = 208.f;
+
+inline float suave(float t) { return t <= 0.f ? 0.f : t >= 1.f ? 1.f : t * t * (3.f - 2.f * t); }
+
+// Un toque del «+» solo. Con el «-» a la vez es el ajuste de hora, no un regalo.
+struct Pulsador {
+  bool antes = false, anulado = true;
+  uint32_t desde = 0;
+
+  void anular() { anulado = true; }
+  bool medir(uint32_t ahora, bool mas, bool menos, bool habilitado) {
+    if (!habilitado || menos) anulado = true;
+    if (mas && !antes) {
+      antes = true;
+      desde = ahora;
+      return false;
+    }
+    if (mas) return false;
+    // Menos de 25 ms es un rebote del contacto. Más de 2,5 s, algo que lo aprieta.
+    const bool vale = antes && !anulado && ahora - desde >= 25 && ahora - desde < 2500;
+    antes = false;
+    if (!menos) anulado = false;
+    return vale;
+  }
+};
+
+struct Estado {
+  Fase fase = NADA;
+  Tipo tipo = PEON;
+  uint32_t desde = 0;
+  uint8_t pedidos = 0;
+  uint32_t recibidos = 0;
+  uint8_t bolsa[TIPOS] = {}, quedan = 0;
+  float piso = 200.f;       // dónde cae, en píxeles de pantalla
+  float grande = 1.f;       // en las manos, según el tamaño de BITO
+
+  bool activo() const { return fase != NADA; }
+  void pedir() { if (pedidos < COLA) ++pedidos; }
+  void olvidar() {
+    fase = NADA;
+    pedidos = 0;
+  }
+
+  // Salen todos antes de repetir, y nunca el mismo dos veces seguidas.
+  Tipo siguiente(Azar azar) {
+    if (!quedan) {
+      for (uint8_t i = 0; i < TIPOS; ++i) bolsa[i] = i;
+      quedan = TIPOS;
+      for (int i = TIPOS - 1; i > 0; --i) {
+        const int j = int(azar(0, uint32_t(i)));
+        const uint8_t t = bolsa[i];
+        bolsa[i] = bolsa[j];
+        bolsa[j] = t;
+      }
+      if (recibidos && bolsa[TIPOS - 1] == tipo) {
+        bolsa[TIPOS - 1] = bolsa[0];
+        bolsa[0] = tipo;
+      }
+    }
+    return Tipo(bolsa[--quedan]);
+  }
+  void empezar(uint32_t ahora, float donde, Azar azar) {
+    if (pedidos) --pedidos;
+    tipo = siguiente(azar);
+    ++recibidos;
+    piso = donde;
+    fase = CAE;
+    desde = ahora;
+  }
+  Suceso actualizar(uint32_t ahora) {
+    static const uint32_t DURA[] = {0, CAE_MS, TIEMBLA_MS, ABRE_MS, MUESTRA_MS, GUARDA_MS};
+    if (fase == NADA || ahora - desde < DURA[fase]) return NINGUNO;
+    desde = ahora;
+    fase = Fase(fase + 1);
+    if (fase > GUARDA) {
+      fase = NADA;
+      return GUARDADO;
+    }
+    return fase == TIEMBLA ? TOCA_PISO : fase == ABRE ? SE_ABRE : fase == MUESTRA ? AGRADECE : NINGUNO;
+  }
+
+  // Centro, giro y tamaño del regalo. "mx, my" es el lugar de las manos.
+  void lugar(uint32_t ahora, float mx, float my, float &x, float &y, float &giro, float &talla) const {
+    const float t = float(ahora - desde);
+    x = piso;
+    y = PISO;
+    giro = 0.f;
+    talla = 1.f;
+    if (fase == CAE) {
+      // Caída y dos rebotes, cada vez más bajos.
+      if (t < 600.f) {
+        const float u = t / 600.f;
+        y = -30.f + (PISO + 30.f) * u * u;
+      } else if (t < 1050.f) {
+        const float u = (t - 600.f) / 450.f;
+        y = PISO - 44.f * 4.f * u * (1.f - u);
+      } else {
+        const float u = (t - 1050.f) / 300.f;
+        y = PISO - 13.f * 4.f * u * (1.f - (u > 1.f ? 1.f : u));
+      }
+      x = piso + 16.f * (1.f - suave(t / 1100.f));
+      giro = 0.55f * sinf(t * 0.0095f) * (1.f - suave(t / float(CAE_MS)));
+    } else if (fase == TIEMBLA) {
+      // Cada vez más fuerte: hay algo adentro.
+      const float u = t / float(TIEMBLA_MS);
+      x = piso + 2.6f * u * sinf(t * 0.055f);
+      y = PISO - 3.f * u * fabsf(sinf(t * 0.028f));
+      giro = 0.11f * u * sinf(t * 0.043f);
+    } else if (fase == ABRE) {
+      // La sorpresa sube desde la caja, se frena arriba y va a las manos.
+      const float sube = suave(t / 420.f), va = suave((t - 480.f) / 600.f);
+      x = piso + (mx - piso) * va;
+      y = (PISO + 2.f) - 62.f * sube + (my - (PISO - 60.f)) * va - 14.f * sinf(va * float(M_PI));
+      talla = 0.45f + 0.55f * sube;
+      giro = 0.35f * sinf(va * 2.f * float(M_PI));
+    } else if (fase >= MUESTRA) {
+      x = mx;
+      y = my;
+      if (fase == MUESTRA) {
+        talla = 1.f + (grande - 1.f) * suave(t / 250.f);
+        giro = 0.10f * sinf(t * 0.006f);
+      } else {
+        const float u = suave(t / float(GUARDA_MS));
+        y += 12.f * u;
+        talla = grande * (1.f - u);
+      }
+    }
+  }
+};
+
+// ---- Dibujo ----
+inline void trazo(Tela &g, const Marco &m, const Punto *p, int n, uint32_t tinta) {
+  Objetos::forma(g, m, p, n, Objetos::color(tinta));
+}
+inline void redondo(Tela &g, const Marco &m, float x, float y, float rx, float ry, uint32_t tinta) {
+  Objetos::elipse(g, m, x, y, rx, ry, Objetos::color(tinta));
+}
+
+inline void caja(Tela &g, const Marco &m, float opaco = 1.f) {
+  const Punto frente[] = {{-18, -9}, {18, -9}, {17, 18}, {-17, 18}};
+  const Punto lado[] = {{5, -9}, {18, -9}, {17, 18}, {5, 18}};
+  const Punto cinta[] = {{-4, -9}, {4, -9}, {4, 18}, {-4, 18}};
+  Objetos::forma(g, m, frente, 4, Objetos::color(0xEE6F73), opaco);
+  Objetos::forma(g, m, lado, 4, Objetos::color(0xDB5B62), opaco);
+  Objetos::forma(g, m, cinta, 4, Objetos::color(0xFFD25E), opaco);
+}
+inline void tapa(Tela &g, const Marco &m, float opaco = 1.f) {
+  auto lazo = [&](float x, float y, float rx, float ry, uint32_t c) {
+    Objetos::elipse(g, m, x, y, rx, ry, Objetos::color(c), opaco);
+  };
+  lazo(-8, -20, 9, 5.5f, 0xD9A02B);
+  lazo(8, -20, 9, 5.5f, 0xD9A02B);
+  lazo(-8, -20, 5, 2.4f, 0xFFDF7E);
+  lazo(8, -20, 5, 2.4f, 0xFFDF7E);
+  const Punto techo[] = {{-21, -16}, {21, -16}, {21, -6}, {-21, -6}};
+  const Punto filo[] = {{-21, -8}, {21, -8}, {21, -5.5f}, {-21, -5.5f}};
+  const Punto cinta[] = {{-4, -16}, {4, -16}, {4, -5.5f}, {-4, -5.5f}};
+  Objetos::forma(g, m, techo, 4, Objetos::color(0xF78C8A), opaco);
+  Objetos::forma(g, m, filo, 4, Objetos::color(0xC94C55), opaco);
+  Objetos::forma(g, m, cinta, 4, Objetos::color(0xFFD25E), opaco);
+  lazo(0, -18, 4.6f, 4, 0xF0B83C);
+}
+
+inline void peon(Tela &g, const Marco &m) {
+  const Punto base[] = {{-16, 11}, {16, 11}, {18, 19}, {-18, 19}};
+  const Punto cuerpo[] = {{-5, -4}, {5, -4}, {6.5f, 4}, {12, 12}, {-12, 12}, {-6.5f, 4}};
+  const Punto luz[] = {{1, -4}, {5, -4}, {6.5f, 4}, {12, 12}, {4, 12}};
+  trazo(g, m, cuerpo, 6, 0xFFF1D6);
+  trazo(g, m, luz, 5, 0xE0C79C);
+  trazo(g, m, base, 4, 0xF3DDB3);
+  const Punto pie[] = {{-17, 15.5f}, {17, 15.5f}, {18, 19}, {-18, 19}};
+  trazo(g, m, pie, 4, 0xC9AA78);
+  redondo(g, m, 0, -5, 11, 3.4f, 0xE0C79C);
+  redondo(g, m, 0, -13, 9.5f, 9.5f, 0xE0C79C);
+  redondo(g, m, -1.2f, -14, 8.2f, 8.2f, 0xFFF1D6);
+}
+
+inline void caballito(Tela &g, const Marco &m) {
+  // Cuerpo en curva: discos encimados, de la cabeza a la cola enrulada.
+  const Punto aleta[] = {{5, -4}, {16, -6}, {17, 3}, {7, 6}};
+  trazo(g, m, aleta, 4, 0xFFD36B);
+  const Punto cresta[] = {{-6, -17}, {-5, -25}, {0, -20}, {4, -25}, {6, -18}, {11, -19}, {8, -11}};
+  trazo(g, m, cresta, 7, 0xF08A3C);
+  static const float C[][3] = {{1, -12, 8}, {3, -5, 7.4f}, {4, 1, 8.4f}, {2, 7, 7.2f}, {-1, 12, 5.6f},
+                               {-5, 15.5f, 4.4f}, {-9.5f, 15.5f, 3.6f}, {-12, 12, 3.1f}, {-10.5f, 8.6f, 2.6f}, {-7.4f, 9.4f, 2.1f}};
+  for (const auto &c : C) redondo(g, m, c[0] + 1.f, c[1] + 1.f, c[2] + 0.6f, c[2] + 0.6f, 0xE27F33);
+  for (const auto &c : C) redondo(g, m, c[0] - 0.4f, c[1] - 0.4f, c[2] - 0.6f, c[2] - 0.6f, 0xFFA95A);
+  const Punto hocico[] = {{-3, -15}, {-14, -12}, {-15, -7.5f}, {-3, -7}};
+  trazo(g, m, hocico, 4, 0xFFA95A);
+  redondo(g, m, -14, -9.8f, 2.6f, 3.2f, 0xE27F33);
+  for (int i = 0; i < 3; ++i) redondo(g, m, 0.5f - i * 0.5f, -3.f + 5.5f * float(i), 4.2f, 1.1f, 0xFFD9A0);
+  redondo(g, m, -1, -13.5f, 2.5f, 2.8f, 0x23323A);
+  redondo(g, m, -1.8f, -14.4f, 0.9f, 0.9f, 0xFFFFFF);
+}
+
+inline void autito(Tela &g, const Marco &m) {
+  const Punto techo[] = {{-13, 1}, {-8, -12}, {7, -12}, {14, 1}};
+  const Punto atras[] = {{-9.4f, -1}, {-6, -9}, {-1.4f, -9}, {-1.4f, -1}};
+  const Punto frente[] = {{1.4f, -1}, {1.4f, -9}, {5.6f, -9}, {10, -1}};
+  const Punto chapa[] = {{-22, 1}, {-20, -2}, {17, -2}, {22, 2}, {23, 12}, {-22, 12}};
+  const Punto zocalo[] = {{-22, 7}, {22.6f, 7}, {23, 12}, {-22, 12}};
+  trazo(g, m, techo, 4, 0x3E9BDB);
+  trazo(g, m, chapa, 6, 0x4FB0EE);
+  trazo(g, m, zocalo, 4, 0x2F80BD);
+  trazo(g, m, atras, 4, 0xDFF4FF);
+  trazo(g, m, frente, 4, 0xDFF4FF);
+  redondo(g, m, 20.5f, 3.6f, 2.4f, 2.6f, 0xFFE27A);
+  for (int l = -1; l <= 1; l += 2) {
+    redondo(g, m, 12.f * float(l), 12, 7, 7, 0x24323B);
+    redondo(g, m, 12.f * float(l), 12, 3.2f, 3.2f, 0xDCE5EA);
+  }
+}
+
+inline void barquito(Tela &g, const Marco &m) {
+  const Punto vela[] = {{0, -20}, {14, 5}, {-14, 5}};
+  const Punto pliegue[] = {{0, -20}, {14, 5}, {0, 5}};
+  const Punto casco[] = {{-24, 0}, {0, 5}, {24, 0}, {14, 17}, {-14, 17}};
+  const Punto sombra[] = {{0, 5}, {24, 0}, {14, 17}, {0, 17}};
+  trazo(g, m, vela, 3, 0xFFFFFF);
+  trazo(g, m, pliegue, 3, 0xCFE0EA);
+  trazo(g, m, casco, 5, 0xF6FAFC);
+  trazo(g, m, sombra, 4, 0xBBD0DD);
+  const Punto raya[] = {{-20.5f, 6}, {0, 10.6f}, {20.5f, 6}, {19, 8.6f}, {0, 13.2f}, {-19, 8.6f}};
+  trazo(g, m, raya, 6, 0x6FB7E6);
+}
+
+inline void corazon(Tela &g, const Marco &m) {
+  Punto p[40], q[40];
+  for (int i = 0; i < 40; ++i) {
+    const float a = float(i) * float(M_PI) / 20.f, s = sinf(a);
+    const float x = 16.f * s * s * s, y = -(13.f * cosf(a) - 5.f * cosf(2 * a) - 2.f * cosf(3 * a) - cosf(4 * a));
+    p[i] = {x * 1.26f, y * 1.22f};
+    q[i] = {x * 1.06f - 0.8f, y * 1.02f - 0.8f};
+  }
+  trazo(g, m, p, 40, 0xD9455F);
+  trazo(g, m, q, 40, 0xFF6F86);
+  redondo(g, m, -9, -7.5f, 4, 3, 0xFFC2CB);
+}
+
+inline void estrella(Tela &g, const Marco &m) {
+  Punto p[10], q[10];
+  for (int i = 0; i < 10; ++i) {
+    const float a = float(i) * float(M_PI) / 5.f - float(M_PI) / 2.f, r = i & 1 ? 10.8f : 22.f;
+    p[i] = {r * cosf(a), r * sinf(a) + 1.f};
+    q[i] = {(r - 3.6f) * cosf(a) - 0.4f, (r - 3.6f) * sinf(a) + 0.6f};
+  }
+  trazo(g, m, p, 10, 0xE5A424);
+  trazo(g, m, q, 10, 0xFFD65C);
+  redondo(g, m, -4.5f, -4, 2.6f, 2, 0xFFF3C4);
+}
+
+inline void icono(Tela &g, Tipo t, float x, float y, float giro, float talla) {
+  if (talla <= 0.05f) return;
+  const Marco m(x, y, giro, talla, talla);
+  if (t == PEON) peon(g, m);
+  else if (t == CABALLITO) caballito(g, m);
+  else if (t == AUTITO) autito(g, m);
+  else if (t == BARQUITO) barquito(g, m);
+  else if (t == CORAZON) corazon(g, m);
+  else if (t == ESTRELLA) estrella(g, m);
+}
+
+// Líneas de colores que salen de atrás de BITO. Se mueven, no destellan.
+inline void lineas(Tela &g, const Estado &e, uint32_t ahora, float cx, float cy) {
+  if (e.fase != MUESTRA && e.fase != GUARDA) return;
+  static const uint32_t TINTAS[7] = {0xFF6B6B, 0xFFA24C, 0xFFD95C, 0x7BDB7F, 0x5CC8F2, 0x8C8CF5, 0xF27BC8};
+  const float t = e.fase == MUESTRA ? float(ahora - e.desde) : float(MUESTRA_MS) + float(ahora - e.desde);
+  const float total = float(MUESTRA_MS + GUARDA_MS);
+  constexpr int RAYOS = 28;
+  for (int i = 0; i < RAYOS; ++i) {
+    // Cada una con su ritmo. Las de la primera tanda salen todas juntas.
+    const float ciclo = 1150.f + float(i * 47 % 260), atraso = float(i & 1) * 540.f + float(i * 89 % 230);
+    const float tt = t - atraso;
+    if (tt < 0.f) continue;
+    const float n = floorf(tt / ciclo), u = (tt - n * ciclo) / ciclo;
+    if (tt - u * ciclo > total - 1100.f) continue;  // al final no salen nuevas
+    const float a = (float(i) + 0.31f * n) * 2.f * float(M_PI) / float(RAYOS);
+    const float cabeza = 48.f + 165.f * (1.f - (1.f - u) * (1.f - u));
+    const float largo = 60.f * sinf(u * float(M_PI) * 0.9f + 0.25f);
+    const float c = cosf(a), s = sinf(a), cola = cabeza - largo > 40.f ? cabeza - largo : 40.f;
+    Objetos::linea(g, {cx + c * cola, cy + s * cola}, {cx + c * cabeza, cy + s * cabeza},
+                   3.6f + 4.2f * u, Objetos::color(TINTAS[(i + int(n) * 3) % 7]), 1.f - suave((u - 0.62f) / 0.38f));
+  }
+}
+
+// El regalo, delante de BITO, y las chispas cuando lo guarda.
+inline void dibujar(Tela &g, const Estado &e, uint32_t ahora, float mx, float my, uint16_t sombra) {
+  if (!e.activo()) return;
+  float x, y, giro, talla;
+  e.lugar(ahora, mx, my, x, y, giro, talla);
+  const float t = float(ahora - e.desde);
+  if (e.fase <= TIEMBLA) {
+    const float cerca = 1.f - (PISO - y) / 240.f;
+    Objetos::elipse(g, Marco(x, 229.f), 0, 0, 19.f * cerca, 3.6f * cerca, sombra);
+    const Marco m(x, y, giro, talla, talla);
+    caja(g, m);
+    tapa(g, m);
+    return;
+  }
+  if (e.fase == ABRE) {
+    // La sorpresa asoma por detrás del frente de la caja. La tapa sale volando.
+    const float seVa = 1.f - suave((t - 700.f) / 380.f), vuela = t / 620.f;
+    Objetos::elipse(g, Marco(e.piso, 229.f), 0, 0, 19.f * seVa, 3.6f * seVa, sombra);
+    const bool adentro = t < 330.f;
+    if (adentro) icono(g, e.tipo, x, y, giro, talla);
+    if (seVa > 0.03f) caja(g, Marco(e.piso, PISO + 18.f * (1.f - seVa), 0.f, 1.f + 0.05f * sinf(t * 0.02f) * seVa, seVa));
+    if (vuela < 1.f)
+      tapa(g, Marco(e.piso + 30.f * vuela, PISO - 92.f * vuela * (1.65f - vuela), 2.4f * vuela),
+           1.f - suave((vuela - 0.6f) / 0.4f));
+    if (!adentro) icono(g, e.tipo, x, y, giro, talla);
+    return;
+  }
+  icono(g, e.tipo, x, y, giro, talla);
+  if (e.fase == GUARDA) {
+    const float u = float(ahora - e.desde) / float(GUARDA_MS);
+    const uint16_t oro = Objetos::color(0xFFE58A);
+    for (int i = 0; i < 6; ++i) {
+      const float a = float(i) * float(M_PI) / 3.f + 0.4f, r = 10.f + 30.f * suave(u);
+      const Marco m(mx + r * cosf(a), my + r * sinf(a));
+      Objetos::elipse(g, m, 0, 0, 2.8f * (1.f - u), 2.8f * (1.f - u), oro);
+    }
+  }
+}
+}  // namespace Regalos

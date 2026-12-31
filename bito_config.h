@@ -2,7 +2,7 @@
 
 #include <stdint.h>
 
-// BITO 1.8.8 · configuración para uso normal.
+// BITO 1.8.9 · configuración para uso normal.
 // Ajustar acá después de mirar la pantalla real.
 
 constexpr int BITO_CENTER_X = 120;
@@ -169,6 +169,7 @@ constexpr bool BITO_JUEGO_BURBUJAS = true;
 constexpr bool BITO_JUEGO_AVION = true;
 constexpr bool BITO_JUEGO_TORMENTA = true;
 constexpr bool BITO_LIBRO = true;
+constexpr bool BITO_REGALOS = true;
 constexpr uint32_t BITO_MENSAJE_ANIM_MS = 300;
 constexpr int BITO_CARTEL_ANCHO = 224;
 constexpr int BITO_CARTEL_ALTO = 32;
@@ -180,6 +181,7 @@ constexpr int BITO_CARTEL_MARGEN = 10;
 constexpr int BITO_FELICIDAD_INICIAL = 70;
 constexpr int BITO_FELICIDAD_CARICIA = 10;
 constexpr int BITO_FELICIDAD_COSQUILLAS = 20;
+constexpr int BITO_FELICIDAD_REGALO = 10;
 constexpr int BITO_FELICIDAD_REPOSO = 70;
 constexpr uint32_t BITO_CALMA_REGRESO_MS = 45000;
 constexpr uint32_t BITO_PASO_REGRESO_MS = 8000;

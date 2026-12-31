@@ -3,6 +3,10 @@
 <p align="center"><strong>Una mascota de bolsillo que crece, canta canciones que inventa y tiene vida propia.</strong></p>
 
 <p align="center">
+  <img src="./imagenes/bito.jpg" width="560" alt="BITO en su aparatito blanco sobre el pasto, al lado de una parra con uvas">
+</p>
+
+<p align="center">
   <img src="./imagenes/portada.gif" width="100%" alt="Cuatro BITO a la vez: uno abre un regalo, otro se enoja con la lluvia, otro lee un libro y otro juega a la pelota">
 </p>
 

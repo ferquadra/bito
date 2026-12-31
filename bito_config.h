@@ -2,7 +2,7 @@
 
 #include <stdint.h>
 
-// BITO 1.9.0 · configuración para uso normal.
+// BITO 1.9.1 · configuración para uso normal.
 // Ajustar acá después de mirar la pantalla real.
 
 constexpr int BITO_CENTER_X = 120;
@@ -122,8 +122,7 @@ constexpr uint32_t BITO_LIBRO_MAX_MS = BITO_FAST_TEST ? 60000 : 80UL * 60000;
 constexpr bool BITO_VERSOS = true;
 constexpr uint32_t BITO_VERSO_PRIMERO_MS = BITO_FAST_TEST ? 2000 : 6000;
 constexpr uint32_t BITO_VERSO_DURA_MS = BITO_FAST_TEST ? 4000 : 18000;
-constexpr uint32_t BITO_VERSO_PAUSA_MIN_MS = BITO_FAST_TEST ? 2000 : 8000;
-constexpr uint32_t BITO_VERSO_PAUSA_MAX_MS = BITO_FAST_TEST ? 4000 : 16000;
+constexpr uint32_t BITO_VERSO_PAUSA_MS = BITO_FAST_TEST ? 2000 : 4000;
 // Tormenta: cuánto llueve si nadie la corta y cada cuánto puede venir.
 constexpr uint32_t BITO_TORMENTA_MS = 10UL * 60000;
 constexpr uint32_t BITO_TORMENTA_PRIMERA_MIN_MS = BITO_FAST_TEST ? 40000 : 60UL * 60000;
@@ -131,6 +130,8 @@ constexpr uint32_t BITO_TORMENTA_PRIMERA_MAX_MS = BITO_FAST_TEST ? 80000 : 210UL
 constexpr uint32_t BITO_TORMENTA_MIN_MS = BITO_FAST_TEST ? 90000 : 240UL * 60000;
 constexpr uint32_t BITO_TORMENTA_MAX_MS = BITO_FAST_TEST ? 150000 : 360UL * 60000;
 constexpr uint32_t BITO_TORMENTA_CARTEL_MS = BITO_FAST_TEST ? 3000 : 15000;
+// Despertado de noche con el menú: sin nada en curso, vuelve a dormirse.
+constexpr uint32_t BITO_VELADA_MS = BITO_FAST_TEST ? 10000 : 60000;
 // Emociones cortas de la niñez.
 constexpr uint32_t BITO_MOMENTO_MIN_MS = BITO_FAST_TEST ? 6000 : 8UL * 60000;
 constexpr uint32_t BITO_MOMENTO_MAX_MS = BITO_FAST_TEST ? 12000 : 16UL * 60000;

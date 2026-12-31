@@ -13,6 +13,9 @@ struct Descanso {
   uint32_t actividad = 0;
   // Siesta diurna: BITO_SIESTA_MS sin contacto ni movimiento.
   bool siesta = false, cabeceando = false;
+  // Velada: despierto de noche porque alguien abrió el menú. Hace lo que le
+  // piden, pero nada por su cuenta. "ocupado" lo avisa el sketch.
+  bool velada = false, ocupado = false;
   uint32_t ultimoContacto = 0, cabeceoDesde = 0;
   static constexpr uint32_t CABECEO_MS = 7000;
   static constexpr uint32_t VIGILIA_MS = 30000;
@@ -42,17 +45,23 @@ struct Descanso {
       desde = ahora;
       return true;
     }
+    // A las 22 no corta lo que se pidió desde el menú.
+    if (!ajuste && nueva == NOCHE && !siesta && ocupado) {
+      velada = true;
+      etapa = nueva;
+      return false;
+    }
     despertando = !ajuste && dormido() && nueva == DIA;
     if (ajuste || etapa == NOCHE || etapa == SIN_HORA) ultimoContacto = ahora;
     // Si la noche lo encuentra en plena siesta, sigue a oscuras.
     oscuro = siesta && nueva == NOCHE;
-    vigilia = siesta = cabeceando = false;
+    vigilia = siesta = cabeceando = velada = false;
     etapa = nueva;
     desde = ahora;
     return true;
   }
 
-  bool dormido() const { return siesta || (etapa == NOCHE && !vigilia); }
+  bool dormido() const { return siesta || (etapa == NOCHE && !vigilia && !velada); }
   uint32_t regresoMs(uint32_t ahora) const {
     if (cabeceando) {
       const uint32_t t = ahora - cabeceoDesde, espera = CABECEO_MS - REGRESO_MS;
@@ -80,10 +89,28 @@ struct Descanso {
   bool dormirse(uint32_t ahora) {
     if (!cabeceando || ahora - cabeceoDesde < CABECEO_MS) return false;
     cabeceando = oscuro = false;
-    siesta = true;
+    if (velada) velada = false;
+    else siesta = true;
     desde = ahora;
     return true;
   }
+  // Devuelve true si estaba dormido.
+  bool velar(uint32_t ahora) {
+    if (etapa != NOCHE || velada) return false;
+    const bool dormia = dormido();
+    velada = true;
+    vigilia = oscuro = false;
+    if (dormia) {
+      despertando = true;
+      desde = ahora;
+    }
+    contacto(ahora);
+    return dormia;
+  }
+  bool terminaVelada(uint32_t ahora) const {
+    return velada && !ocupado && !cabeceando && !despertando && ahora - ultimoContacto >= BITO_VELADA_MS;
+  }
+
   bool despertarSiesta(uint32_t ahora) {
     if (!siesta) return false;
     siesta = oscuro = false;

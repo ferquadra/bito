@@ -1,4 +1,4 @@
-// BITO 1.9.0 · mascota virtual | Waveshare ESP32-C6-Touch-LCD-1.54
+// BITO 1.9.1 · mascota virtual | Waveshare ESP32-C6-Touch-LCD-1.54
 // Vida autónoma, interacción táctil, mensajes y canto local.
 // Hall permanece intacto en ~/ESP32/Hall/. Sin red, captura ni microSD.
 
@@ -746,7 +746,7 @@ void atenderSerial(uint32_t ahora) {
                     unsigned(animo.transcurrido), ensayoPensativo, felicidad);
       Serial.printf("escala=%u oro=%u creciendo=%d\n", unsigned(crecimiento.escala),
                     unsigned(crecimiento.oro), crecimiento.activo);
-      Serial.printf("BITO 1.9.0 ms=%u cuadros=%u max_ms=%u heap=%u min=%u bloque=%u "
+      Serial.printf("BITO 1.9.1 ms=%u cuadros=%u max_ms=%u heap=%u min=%u bloque=%u "
                     "touch=%d audio=%d carteles=%u visible=%d cantos_idle=%u rapido=%d juegos=%d\n",
                     unsigned(ahora), unsigned(cuadros), unsigned(intervaloMaximo),
                     unsigned(ESP.getFreeHeap()), unsigned(ESP.getMinFreeHeap()),
@@ -773,8 +773,8 @@ void atenderSerial(uint32_t ahora) {
       Serial.printf("siesta=%d cabeceo=%d sin_contacto_s=%u limite_s=%u\n", descanso.siesta,
                     descanso.cabeceando, unsigned((ahora - descanso.ultimoContacto) / 1000),
                     unsigned(BITO_SIESTA_MS / 1000));
-      Serial.printf("rutina=%d luz=%d despertar=%d vigilia=%d ", int(descanso.etapa), nivelLuz,
-                    descanso.despertando, descanso.vigilia);
+      Serial.printf("rutina=%d luz=%d despertar=%d vigilia=%d velada=%d ", int(descanso.etapa), nivelLuz,
+                    descanso.despertando, descanso.vigilia, descanso.velada);
       Serial.printf("segundos_dia=%d ajuste=%d sonido=%d PA=%d\n", segundosLocales,
                     int(editor.campo), sonidoPermitido, digitalRead(BITO_PA_CTRL));
       Carga::informar();
@@ -841,8 +841,10 @@ void atenderSerial(uint32_t ahora) {
     }
     // El botón «-» y el toque que elige, por serie.
     if (c == '-' || c == '>') {
-      if (descanso.dormido() || editor.abierto()) continue;
-      if (c == '-') apretarMenos(ahora);
+      if (editor.abierto()) continue;
+      if (c == '-' && descanso.etapa == Descanso::NOCHE && !descanso.velada) menuDeNoche(ahora);
+      else if (descanso.dormido()) continue;
+      else if (c == '-') apretarMenos(ahora);
       else if (menu.abierto) pedirEvento(ahora, menu.elegir());
       Serial.printf("Menu %d opcion %u pedido %u\n", menu.abierto, unsigned(menu.indice), unsigned(pedido));
       continue;
@@ -1742,7 +1744,7 @@ void atenderOcupacion(uint32_t ahora, bool vigilia) {
     }
     return;
   }
-  if (BITO_LIBRO && ocupacion.venceLibro(ahora) && libre && !ocupacion.caminando() && !mensajes.actual &&
+  if (BITO_LIBRO && ocupacion.venceLibro(ahora) && libre && !descanso.velada && !ocupacion.caminando() && !mensajes.actual &&
       !cancionPendiente && Merienda::escena().fase == Merienda::CALMA)
     abrirLibro(ahora);
 }
@@ -1766,11 +1768,11 @@ void leerVersos(uint32_t ahora) {
       !plazoCumplido(ahora, ocupacion.versoProximo) || digitalRead(BITO_PA_CTRL))
     return;
   // Si ya debía una canción, primero canta y después sigue leyendo.
-  if (ocupacion.versos && sonidoPermitido && compania.venceCanto(ahora)) return;
+  if (ocupacion.versos && sonidoPermitido && !descanso.velada && compania.venceCanto(ahora)) return;
   if (!inventarVerso() || !mensajes.pedirExacta(fraseVerso, ahora, Carga::visible(), BITO_VERSO_DURA_MS)) return;
   ocupacion.versoDesde = ahora;
   ocupacion.comentado = false;
-  ocupacion.versoProximo = ahora + BITO_VERSO_DURA_MS + azarEntre(BITO_VERSO_PAUSA_MIN_MS, BITO_VERSO_PAUSA_MAX_MS);
+  ocupacion.versoProximo = ahora + BITO_VERSO_DURA_MS + BITO_VERSO_PAUSA_MS;
   if (!ocupacion.versos && sonidoPermitido && !Bateria::baja()) AudioBito::cantar(CHIRP_HAPPY);
   ++ocupacion.versos;
   ++cantidadVersos;
@@ -1848,7 +1850,9 @@ void atenderRegalo(uint32_t ahora, bool vigilia) {
   const bool puede = BITO_REGALOS && !editor.abierto() && vigilia;
   const bool mas = digitalRead(BOTON_MAS) == LOW, menos = digitalRead(BOTON_MENOS) == LOW;
   if (pulsador.medir(ahora, mas, menos, puede)) apretarMas(ahora);
-  if (pulsaMenos.medir(ahora, menos, mas, puede)) apretarMenos(ahora);
+  // De noche, dormido o recién sacudido, lo mide atenderNoche().
+  if ((descanso.etapa != Descanso::NOCHE || descanso.velada) && pulsaMenos.medir(ahora, menos, mas, puede))
+    apretarMenos(ahora);
   if (!puede) menu.cerrar();
   menu.actualizar(ahora);
   if (!vigilia) {
@@ -1908,6 +1912,36 @@ void apretarMas(uint32_t ahora) {
   if (!menu.abierto) return pedirRegalo(ahora);
   menu.siguiente(ahora);
   if (sonidoPermitido) AudioBito::cantar(GOLPECITO);
+}
+
+// El menú anda a cualquier hora. De noche lo despierta sin que haga nada más
+// por su cuenta, y al rato vuelve a dormirse.
+void menuDeNoche(uint32_t ahora) {
+  if (descanso.velar(ahora)) {
+    cambiarRutina(ahora, false, true);
+    consumirContacto = toqueAbajoAntes;
+  }
+  refrescoCompleto = true;
+  menu.abrir(ahora);
+}
+
+void atenderNoche(uint32_t ahora) {
+  if (editor.abierto() || Vida::estado().etapa == Vida::HUEVO || nacimiento.presentando) {
+    if (descanso.etapa == Descanso::NOCHE && !descanso.velada) pulsaMenos.anular();
+    return;
+  }
+  // Lo que se pidió desde el menú, o una respuesta en curso, lo mantiene despierto.
+  descanso.ocupado = menu.abierto || pedido != Menu::NADA || tormenta.activa() || regalo.activo() || regalo.pedidos ||
+                     (ocupacion.leyendo() && (ocupacion.pedido || descanso.velada)) ||
+                     (Merienda::escena().frutaVisible() && (descanso.velada || Merienda::escena().tardaMs != Merienda::CRECE_MS)) ||
+                     (descanso.velada && (cancionPendiente || digitalRead(BITO_PA_CTRL) || reaccion != REACCION_NADA ||
+                                          mensajes.actual || toqueAbajoAntes));
+  if (descanso.etapa != Descanso::NOCHE) return;
+  if (descanso.velada) {
+    if (descanso.terminaVelada(ahora)) descanso.empezarCabeceo(ahora);
+    return;
+  }
+  if (pulsaMenos.medir(ahora, digitalRead(BOTON_MENOS) == LOW, digitalRead(BOTON_MAS) == LOW, true)) menuDeNoche(ahora);
 }
 
 void apretarMenos(uint32_t ahora) {
@@ -2588,7 +2622,7 @@ void actualizarMensajesYCanto(uint32_t ahora) {
   const Compania::Plazos plazos = Compania::plazosDe(compania.modo);
   mensajes.fijarPausa(plazos.cartelMin, plazos.cartelMax);
   const bool pideHambre = Merienda::escena().pideFrase(Vida::estado().actividadMs, Vida::estado().etapa);
-  mensajes.actualizar(ahora, visible, ocupado || ocupacion.leyendo(), azarEntre,
+  mensajes.actualizar(ahora, visible, ocupado || ocupacion.leyendo() || descanso.velada, azarEntre,
                       descanso.etapa == Descanso::SOMNOLENCIA, Bateria::baja(),
                       Vida::estado().etapa, Vida::estado().edadEtapa(),
                       pideHambre,
@@ -2609,7 +2643,7 @@ void actualizarMensajesYCanto(uint32_t ahora) {
     // Los carteles cotidianos se muestran en silencio.
   }
   atenderInspiracion(ahora, ocupado);
-  if (sonidoPermitido && !ocupado && !cancionPendiente && !mensajes.actual && AudioBito::disponible() &&
+  if (sonidoPermitido && !ocupado && !descanso.velada && !cancionPendiente && !mensajes.actual && AudioBito::disponible() &&
       compania.venceCanto(ahora)) {
     static int hastaCancion = azarEntre(BITO_CANCION_CADA_MIN, BITO_CANCION_CADA_MAX);
     Canto tipo = triste ? CHIRP_SAD : (visible == MUY_CONTENTO ? CHIRP_HAPPY : CHIRP_IDLE);
@@ -3310,7 +3344,8 @@ void loop() {
   // Dar prioridad al último contacto antes de decidir si vence la vigilia.
   const bool toqueAtendido = editor.abierto() || descanso.vigilia;
   if (toqueAtendido && !nacio) actualizarToque(ahora);
-  const bool permitir = editor.permiteAudio(segundosLocales);
+  atenderNoche(ahora);
+  const bool permitir = editor.permiteAudio(segundosLocales) || (descanso.velada && !editor.abierto());
   AudioBito::habilitar(permitir);
   const bool dormia = descanso.dormido();
   if (!editor.abierto() && descanso.actualizar(segundosLocales, ahora, editando))
@@ -3344,6 +3379,7 @@ void loop() {
       const bool libre = reaccion == REACCION_NADA && !saltando && !enTransicion &&
                          !animo.activo() && gesto == GESTO_NADA &&
                          !bano.activo() && !momento.activo() && !enEscena() && !ocupacion.leyendo() && !cancionPendiente &&
+                         !descanso.velada &&
                          !descanso.cabeceando && !saludoPendiente && AudioBito::permiteAutomatico(ahora);
       const Merienda::Fase previa = Merienda::escena().fase;
       Merienda::mutableEscena().actualizar(ahora, Vida::estado().actividadMs, Vida::estado().etapa, libre);
@@ -3421,6 +3457,11 @@ void loop() {
         delay(1);
         return;
       }
+      // Con el «-» apretado, esperar a que lo suelte: es el menú.
+      if (pulsaMenos.antes) {
+        delay(2);
+        return;
+      }
       refrescoCompleto = true;
       validarDespertar = Suspension::dormir(espera, BOTON_MAS, BOTON_MENOS,
                                             descanso.siesta ? INT_TOUCH : -1);
@@ -3480,7 +3521,7 @@ void loop() {
       if (momento.tipo == Momentos::SORPRESA) AudioBito::cantar(CHIRP_CURIOUS);
       if (momento.tipo == Momentos::ENTUSIASMO) AudioBito::cantar(CHIRP_HAPPY);
     }
-    const bool escenaLibre = BITO_JUEGOS && vigiliaNormal && !descanso.cabeceando && !saludoPendiente && !bano.activo() && !momento.activo() &&
+    const bool escenaLibre = BITO_JUEGOS && vigiliaNormal && !descanso.velada && !descanso.cabeceando && !saludoPendiente && !bano.activo() && !momento.activo() &&
         !enEscena() && !ocupacion.leyendo() &&
         descanso.etapa != Descanso::SOMNOLENCIA && !Bateria::baja() &&
         reaccion == REACCION_NADA && !mensajes.actual && !animo.activo() &&

@@ -83,4 +83,37 @@ int main() {
   assert(!s.tocaSiesta(t + 60000 + BITO_SIESTA_MS - 1));
   assert(Descanso::esperaSiestaUs(43200, 0) == 36000000000ULL);
   assert(!Descanso::esperaSiestaUs(79200, 0) && !Descanso::esperaSiestaUs(-1, 0));
+
+  // Velada: el menú lo despierta a cualquier hora de la noche y vuelve a dormirse.
+  const int HORAS[] = {79200, 86399, 0, 10800, 28700};
+  for (int hora : HORAS) {
+    Descanso v;
+    t = UINT32_MAX - 30000;
+    v.actualizar(hora, t, true);
+    t += 60000;
+    assert(v.dormido() && !v.conLuz(t) && !v.terminaVelada(t));
+    assert(v.velar(t) && v.velada && !v.dormido() && v.conLuz(t) && v.despertando && !v.velar(t));
+    assert(!v.actualizar(hora, t + Descanso::DESPERTAR_MS, false) && !v.despertando && !v.dormido());
+    assert(!v.tocaSiesta(t + BITO_SIESTA_MS));
+    v.ocupado = true;
+    assert(!v.terminaVelada(t + BITO_VELADA_MS * 5));
+    v.ocupado = false;
+    assert(!v.terminaVelada(t + BITO_VELADA_MS - 1) && v.terminaVelada(t + BITO_VELADA_MS));
+    t += BITO_VELADA_MS;
+    v.empezarCabeceo(t);
+    assert(v.dormirse(t + Descanso::CABECEO_MS) && !v.velada && !v.siesta && v.dormido());
+    // Recién sacudido también se puede abrir.
+    t += 60000;
+    assert(v.agitar(t) && v.vigilia && !v.velar(t) && v.velada && !v.vigilia && !v.dormido());
+    // A las ocho empieza el día normal.
+    assert(v.actualizar(28800, t + 1000, false) && !v.velada && !v.dormido() && v.etapa == Descanso::DIA);
+  }
+  // A las 22 no corta lo pedido. Sin nada en curso se duerme como siempre.
+  Descanso c;
+  c.actualizar(79199, 1000, true);
+  c.ocupado = true;
+  assert(!c.actualizar(79200, 2000, false) && c.velada && !c.dormido());
+  c.actualizar(79199, 3000, true);
+  c.ocupado = false;
+  assert(!c.velada && c.actualizar(79200, 4000, false) && c.dormido());
 }

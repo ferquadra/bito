@@ -220,7 +220,7 @@ void atenderPrueba() {
   }
 }
 
-bool dormir(uint64_t esperaUs, int mas, int menos, int tactil) {
+bool dormir(uint64_t esperaUs, int mas, int menos, int tactil, bool conMovimiento) {
   const bool siesta = tactil >= 0;
   const gpio_num_t t = gpio_num_t(siesta ? tactil : 0);
   const int64_t inicio = esp_timer_get_time();
@@ -230,7 +230,8 @@ bool dormir(uint64_t esperaUs, int mas, int menos, int tactil) {
   }
   const gpio_num_t a = gpio_num_t(mas), b = gpio_num_t(menos);
   const int64_t proximoControl = inicio + Bateria::hastaControlUs();
-  const bool movimiento = armar();
+  const bool movimiento = conMovimiento && armar();
+  if (!conMovimiento) apagar();
   const int64_t limite = inicio + int64_t(esperaUs);
   const int64_t restante = (limite < proximoControl ? limite : proximoControl) - esp_timer_get_time();
   if (restante < 20000) {

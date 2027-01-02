@@ -126,6 +126,9 @@ inline void numero(Tela &g, int valor, bool porciento, int centro, int base, uin
   for (int v = valor; n == 0 || v; v /= 10) t[n++] = char(v % 10);
   for (int i = 0; i < n; ++i) ancho += cifra(t[i]).avance;
   constexpr int SIGNO = 27;
+  // «100%» va más junto para no pisar a BITO ni salirse.
+  const int junta = porciento && n > 2 ? 6 : 0;
+  ancho -= junta * n;
   int x = centro - (ancho + (porciento ? SIGNO : 0)) / 2;
   for (int i = n - 1; i >= 0; --i) {
     const GlifoBito &l = cifra(t[i]);
@@ -139,7 +142,7 @@ inline void numero(Tela &g, int valor, bool porciento, int centro, int base, uin
         p = c == 3 ? tinta : Objetos::mezcla(p, tinta, c * 21);
       }
     }
-    x += l.avance;
+    x += l.avance - junta;
   }
   if (!porciento) return;
   const Marco m(float(x) + 14.f, float(base) - 15.f);

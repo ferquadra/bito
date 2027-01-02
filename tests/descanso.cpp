@@ -84,6 +84,23 @@ int main() {
   assert(Descanso::esperaSiestaUs(43200, 0) == 36000000000ULL);
   assert(!Descanso::esperaSiestaUs(79200, 0) && !Descanso::esperaSiestaUs(-1, 0));
 
+  // Pedida desde el menú: a oscuras a los dos segundos, y al despertar queda despierto.
+  Descanso r;
+  t = UINT32_MAX - 5000;
+  r.actualizar(43200, t, true);
+  r.empezarCabeceo(t);
+  r.pronto = true;
+  t += Descanso::CABECEO_MS;
+  assert(r.dormirse(t) && r.siesta && r.conLuz(t + 1999) && !r.conLuz(t + 2000));
+  assert(r.graciaMs(t + 2000) == 28000 && !r.graciaMs(t + 30000));
+  assert(!r.actualizar(43300, t + 60000, false) && r.siesta);
+  assert(r.despertarSiesta(t + 60000) && !r.pronto && !r.dormido() && !r.graciaMs(t + 60000));
+  assert(!r.actualizar(43400, t + 60000 + Descanso::VIGILIA_MS * 4, false) && !r.dormido());
+  assert(!r.tocaSiesta(t + 60000 + BITO_SIESTA_MS - 1));
+  // La que llega sola por falta de contacto sigue con su luz de siempre.
+  r.empezarCabeceo(t + 70000);
+  assert(r.dormirse(t + 77000) && r.conLuz(t + 77000 + 44999) && !r.graciaMs(t + 77000));
+
   // Velada: el menú lo despierta a cualquier hora de la noche y vuelve a dormirse.
   const int HORAS[] = {79200, 86399, 0, 10800, 28700};
   for (int hora : HORAS) {

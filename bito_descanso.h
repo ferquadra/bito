@@ -16,11 +16,16 @@ struct Descanso {
   // Velada: despierto de noche porque alguien abrió el menú. Hace lo que le
   // piden, pero nada por su cuenta. "ocupado" lo avisa el sketch.
   bool velada = false, ocupado = false;
+  // Pedida desde el menú: apaga la luz apenas se duerme.
+  bool pronto = false;
   uint32_t ultimoContacto = 0, cabeceoDesde = 0;
   static constexpr uint32_t CABECEO_MS = 7000;
   static constexpr uint32_t VIGILIA_MS = 30000;
   static constexpr uint32_t REGRESO_MS = 5000;
   static constexpr uint32_t LUZ_NOCTURNA_MS = 45000;
+  static constexpr uint32_t LUZ_PRONTO_MS = 2000;
+  // Recién mandado a dormir puede seguir en la mano: no lo despierta el movimiento.
+  static constexpr uint32_t GRACIA_MS = 30000;
   static constexpr uint32_t DESPERTAR_MS = 3200;
 
   static Etapa clasificar(int segundos) {
@@ -55,7 +60,7 @@ struct Descanso {
     if (ajuste || etapa == NOCHE || etapa == SIN_HORA) ultimoContacto = ahora;
     // Si la noche lo encuentra en plena siesta, sigue a oscuras.
     oscuro = siesta && nueva == NOCHE;
-    vigilia = siesta = cabeceando = velada = false;
+    vigilia = siesta = cabeceando = velada = pronto = false;
     etapa = nueva;
     desde = ahora;
     return true;
@@ -75,7 +80,7 @@ struct Descanso {
   // Cada contacto o movimiento da otras cuatro horas.
   void contacto(uint32_t ahora) {
     ultimoContacto = ahora;
-    cabeceando = false;
+    cabeceando = pronto = false;
   }
   bool tocaSiesta(uint32_t ahora) const {
     return etapa != SIN_HORA && etapa != NOCHE && !siesta && !cabeceando && !despertando &&
@@ -120,16 +125,23 @@ struct Descanso {
     return true;
   }
 
+  // Lo que falta para que el movimiento pueda despertarlo. Un toque, siempre.
+  uint32_t graciaMs(uint32_t ahora) const {
+    const uint32_t dt = ahora - desde;
+    return siesta && pronto && dt < GRACIA_MS ? GRACIA_MS - dt : 0;
+  }
+
   void interactuar(uint32_t ahora) {
     if (vigilia) actividad = ahora;
   }
   bool conLuz(uint32_t ahora) const {
-    return !dormido() || (!oscuro && ahora - desde < LUZ_NOCTURNA_MS);
+    return !dormido() || (!oscuro && ahora - desde < (pronto ? LUZ_PRONTO_MS : LUZ_NOCTURNA_MS));
   }
 
   bool agitar(uint32_t ahora) {
     if (!dormido() || conLuz(ahora)) return false;
     vigilia = despertando = true;
+    pronto = false;
     desde = actividad = ahora;
     return true;
   }

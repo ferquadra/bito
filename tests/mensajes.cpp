@@ -117,6 +117,8 @@ int main() {
   assert(vioCancion);
   for (const Frase &f : FRASES) assert(strcmp(f.texto, FRASE_FRUTA.texto) && !strstr(f.texto, "paseo"));
   assert(linea.preparar(FRASE_FRUTA.texto) && linea.preparar(FRASE_HAMBRE.texto));
+  assert(linea.preparar(FRASE_UNA.texto) && linea.preparar(FRASE_DOS.texto));
+  assert(linea.preparar(FRASE_TRES.texto) && linea.preparar(FRASE_LINDA.texto));
 
   bool vioNinez = false;
   for (int i = 0; i < 40 && !vioNinez; ++i) {

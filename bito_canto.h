@@ -5,7 +5,8 @@
 
 enum Canto : uint8_t {
   CHIRP_HAPPY, CHIRP_AFFECTION, CHIRP_CURIOUS, CHIRP_MESSAGE, CHIRP_IDLE, CHIRP_SAD,
-  CANCION, GOLPECITO, DESDE_HUEVO, PRIMER_MOTIVO, TEMA_1, TEMA_2, TEMA_3, AVISO_MACETA, INVENTADA, TRUENO, SIN_CANTO
+  CANCION, GOLPECITO, DESDE_HUEVO, PRIMER_MOTIVO, TEMA_1, TEMA_2, TEMA_3, AVISO_MACETA, INVENTADA, TRUENO,
+  ESTRELLA_1, ESTRELLA_2, ESTRELLA_3, SIN_CANTO
 };
 
 inline bool esTema(Canto tipo) { return tipo >= TEMA_1 && tipo <= TEMA_3; }
@@ -42,6 +43,15 @@ struct Melodia {
         const int hz = escala[tono + (i == 1)] / 2;
         notas[i] = {hz - 20, hz + 12, 115, i == 0 ? 650 : 380, 3200};
       }
+      return;
+    }
+    if (tipo >= ESTRELLA_1 && tipo <= ESTRELLA_3) {
+      // Una nota por estrella, cada una más aguda. La tercera remata.
+      const int hz[] = {659, 880, 1175, 1568};
+      const int n = tipo - ESTRELLA_1;
+      cantidad = n == 2 ? 2 : 1;
+      for (int i = 0; i < cantidad; ++i)
+        notas[i] = {hz[n + i] - 14, hz[n + i] + 14, i || n < 2 ? 190 : 90, 20, 8600};
       return;
     }
     if (tipo == TRUENO) {

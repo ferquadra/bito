@@ -1,4 +1,4 @@
-// BITO 1.10.3 · mascota virtual | Waveshare ESP32-C6-Touch-LCD-1.54
+// BITO 1.11.0 · mascota virtual | Waveshare ESP32-C6-Touch-LCD-1.54
 // Vida autónoma, interacción táctil, mensajes y canto local.
 // Hall permanece intacto en ~/ESP32/Hall/. Sin red, captura ni microSD.
 
@@ -18,6 +18,7 @@
 #include "bito_crecimiento.h"
 #include "bito_reloj.h"
 #include "bito_descanso.h"
+#include "bito_bengala.h"
 #include "bito_suspension.h"
 #include "bito_energia.h"
 #include "bito_animo.h"
@@ -87,6 +88,9 @@ int valorPregunta = 0;
 const char *unidadPregunta = nullptr;
 float humorEnojo = 0.f, humorTriste = 0.f, humorLlanto = 0.f;
 uint32_t consoladoHasta = 0, quejaHambre = 0;
+Nave::Estado nave;
+Bengala::Estado bengala;
+float ladoNave = 0.f;      // 1: chico y abajo, con el cielo libre
 float ladoPregunta = 0.f;  // 0 al centro, 1 a la izquierda y más chico
 uint32_t cuadrosPorSegundo = 0, cuadrosMarca = 0, cuadrosDesde = 0;
 bool juegoPedido = false, siestaPedida = false;
@@ -174,12 +178,13 @@ class Lienzo : public GFXcanvas16 {
   int escala = 100;
   int corre = 0;  // BITO se aparta para dejarle lugar a la planta
   int correVisible = 0;
+  int alza = 0;   // la luz de la nave lo levanta
   Lienzo(uint16_t w, uint16_t h) : GFXcanvas16(w, h), origenY(0) {}
 
   // Escalar solo al personaje, con los pies en el mismo suelo. El cartel,
   // el reloj y el cascarón mantienen la resolución original.
   int16_t px(int x) const { return corre + (escala == 100 ? x : BITO_CENTER_X + (x - BITO_CENTER_X) * escala / 100); }
-  int16_t py(int y) const { return escala == 100 ? y : BITO_SOMBRA_Y + (y - BITO_SOMBRA_Y) * escala / 100; }
+  int16_t py(int y) const { return (escala == 100 ? y : BITO_SOMBRA_Y + (y - BITO_SOMBRA_Y) * escala / 100) - alza; }
   void drawPixel(int16_t x, int16_t y, uint16_t color) override {
     GFXcanvas16::drawPixel(px(x), py(y) - origenY, color);
   }
@@ -702,7 +707,9 @@ void atenderInspiracion(uint32_t ahora, bool ocupado) {
 }
 
 // Escenas propias que mandan sobre el ánimo, los gestos y los carteles.
-bool enEscena() { return tormenta.activa() || regalo.activo() || preguntar.activo; }
+bool enEscena() {
+  return tormenta.activa() || regalo.activo() || preguntar.activo || nave.activa() || bengala.activa();
+}
 
 // Sale solo si no corta nada: ni juego, ni comida, ni canción, ni mimo.
 bool banoLibre(uint32_t ahora) {
@@ -764,7 +771,7 @@ void atenderSerial(uint32_t ahora) {
                     unsigned(animo.transcurrido), ensayoPensativo, felicidad);
       Serial.printf("escala=%u oro=%u creciendo=%d\n", unsigned(crecimiento.escala),
                     unsigned(crecimiento.oro), crecimiento.activo);
-      Serial.printf("BITO 1.10.3 ms=%u cuadros=%u max_ms=%u heap=%u min=%u bloque=%u "
+      Serial.printf("BITO 1.11.0 ms=%u cuadros=%u max_ms=%u heap=%u min=%u bloque=%u "
                     "touch=%d audio=%d carteles=%u visible=%d cantos_idle=%u rapido=%d juegos=%d\n",
                     unsigned(ahora), unsigned(cuadros), unsigned(intervaloMaximo),
                     unsigned(ESP.getFreeHeap()), unsigned(ESP.getMinFreeHeap()),
@@ -1118,6 +1125,11 @@ void actualizarToque(uint32_t ahora) {
   }
   if (regalo.activo()) {
     // Son ocho segundos: el dedo no lo interrumpe.
+    consumirContacto = toqueAbajoAntes = abajo;
+    return;
+  }
+  if (nave.activa() || bengala.activa()) {
+    if (abajo && !toqueAbajoAntes) tocarJuego(ahora, x, y);
     consumirContacto = toqueAbajoAntes = abajo;
     return;
   }
@@ -1989,7 +2001,7 @@ void atenderRegalo(uint32_t ahora, bool vigilia) {
   }
   if (!regalo.pedidos) return;
   // Lo que se puede cortar, se corta. Lo demás termina primero.
-  if (menu.abierto || preguntar.activo) return;
+  if (menu.abierto || preguntar.activo || nave.activa() || bengala.activa()) return;
   if (ocupacion.leyendo()) return ocupacion.cerrarLibro(ahora);
   if (juego.activo()) juego.cancelar(ahora, false);
   juegoPendienteToque = false;
@@ -2013,6 +2025,7 @@ void atenderRegalo(uint32_t ahora, bool vigilia) {
 // Sin menú, «+» es un regalo. Con el menú abierto, pasa a la siguiente opción.
 void apretarMas(uint32_t ahora) {
   if (preguntar.activo) return preguntar.siguiente(ahora);
+  if (nave.activa() || bengala.activa()) return;
   if (!menu.abierto) return pedirRegalo(ahora);
   menu.siguiente(ahora);
   if (sonidoPermitido) AudioBito::cantar(GOLPECITO);
@@ -2035,7 +2048,7 @@ void atenderNoche(uint32_t ahora) {
     return;
   }
   // Lo que se pidió desde el menú, o una respuesta en curso, lo mantiene despierto.
-  descanso.ocupado = menu.abierto || preguntar.activo || (juego.activo() && juegoPedido) || pedido != Menu::NADA || tormenta.activa() || regalo.activo() || regalo.pedidos ||
+  descanso.ocupado = menu.abierto || nave.activa() || bengala.activa() || preguntar.activo || (juego.activo() && juegoPedido) || pedido != Menu::NADA || tormenta.activa() || regalo.activo() || regalo.pedidos ||
                      (bano.activo() && descanso.etapa != Descanso::DIA) || ocupacion.vueltas || (ocupacion.accion == Ocupacion::CAMINA && descanso.velada) ||
                      (ocupacion.leyendo() && (ocupacion.pedido || descanso.velada)) ||
                      (Merienda::escena().frutaVisible() && (descanso.velada || Merienda::escena().tardaMs != Merienda::CRECE_MS)) ||
@@ -2052,6 +2065,7 @@ void atenderNoche(uint32_t ahora) {
 void apretarMenos(uint32_t ahora) {
   registrarContacto(ahora);
   if (preguntar.activo) return cerrarPreguntar(ahora);
+  if (nave.activa() || bengala.activa()) return cerrarJuegos(ahora);
   if (menu.abierto) return menu.cerrar();
   menu.abrir(ahora);
   if (sonidoPermitido) AudioBito::cantar(GOLPECITO);
@@ -2066,7 +2080,8 @@ void pedirEvento(uint32_t ahora, Menu::Evento e) {
     return;
   }
   // Con hambre total no tiene ganas de nada de eso.
-  if (hambriento() && (e == Menu::CANTAR || e == Menu::JUGAR || e == Menu::LIBRO || e == Menu::TORMENTA)) {
+  if (hambriento() && (e == Menu::CANTAR || e == Menu::JUGAR || e == Menu::LIBRO || e == Menu::TORMENTA ||
+                       e == Menu::NAVE || e == Menu::ESTRELLITA)) {
     mensajes.pedirExacta(FRASE_HAMBRE, ahora, Carga::visible(), 6000);
     return;
   }
@@ -2272,7 +2287,7 @@ void dibujarTecnica(Objetos::Tela &g) {
   const auto &d = Diario::libreta();
   const uint16_t claro = Objetos::color(0xFFFBE9), oro = Objetos::color(0xFFC84A);
   char t[48];
-  Preguntar::renglon(g, 0, "BITO 1.10.3", oro);
+  Preguntar::renglon(g, 0, "BITO 1.11.0", oro);
   snprintf(t, sizeof(t), "Vida %08X", unsigned(Vida::estado().id));
   Preguntar::renglon(g, 1, t, claro);
   snprintf(t, sizeof(t), "Batería %u mV", unsigned(Bateria::milivoltios()));
@@ -2334,7 +2349,7 @@ void atenderPedido(uint32_t ahora) {
     programarJuego(ahora);
     return;
   }
-  if ((pedido == Menu::JUGAR || pedido == Menu::BANO) && !ocupacion.centrado()) return ocupacion.irAlCentro();
+  if ((pedido == Menu::JUGAR || pedido == Menu::BANO || pedido == Menu::NAVE || pedido == Menu::ESTRELLITA) && !ocupacion.centrado()) return ocupacion.irAlCentro();
   if (momento.activo()) momento.programar(ahora, azarEntre);
   if (animo.activo()) animo.programar(ahora, azarEntre);
   gesto = GESTO_NADA;
@@ -2357,6 +2372,11 @@ void atenderPedido(uint32_t ahora) {
     empezarSiesta(ahora);
     siestaPedida = descanso.pronto = true;
   }
+  if (e == Menu::NAVE) {
+    nave.empezar(ahora, esp_random());
+    if (sonidoPermitido) AudioBito::cantar(CHIRP_CURIOUS, true);
+  }
+  if (e == Menu::ESTRELLITA) bengala.empezar(ahora, esp_random());
   if (e == Menu::CAMINAR) {
     ocupacion.caminar(ahora, topePaseo(), azarEntre);
     programarJuego(ahora);
@@ -2382,6 +2402,176 @@ void pedirRegalo(uint32_t ahora) {
   compania.contacto(Vida::estado().actividadMs);
   // Desde el baño avisa que ya viene. El regalo lo espera.
   if (bano.ausente()) golpearBano(ahora);
+}
+
+// ---- La nave y la estrellita: solo desde el menú ----
+
+void tocarJuego(uint32_t ahora, int x, int y) {
+  compania.contacto(Vida::estado().actividadMs);
+  const bool suena = sonidoPermitido && !Bateria::baja();
+  if (bengala.activa()) {
+    if (bengala.tocar() && suena) AudioBito::cantar(CHIRP_MESSAGE, true);
+    return;
+  }
+  const bool otra = nave.fase == Nave::ESTRELLAS;
+  if (!nave.tocar(x, y, ahora)) return;
+  if (otra) mensajes.ocultar(ahora, azarEntre);
+  if (suena) AudioBito::cantar(otra ? CHIRP_CURIOUS : GOLPECITO, true);
+}
+
+void cerrarJuegos(uint32_t ahora) {
+  nave.cerrar();
+  bengala.cerrar();
+  mensajes.ocultar(ahora, azarEntre);
+  programarJuego(ahora);
+  proximaCuriosidad = ahora + esperaCuriosidad();
+  proximoGesto = ahora + esperaGesto();
+}
+
+void atenderJuegosMenu(uint32_t ahora) {
+  const bool suena = sonidoPermitido && !Bateria::baja();
+  if (nave.activa()) {
+    const uint8_t s = nave.actualizar(ahora);
+    if (suena) {
+      if (s & Nave::PEGO) AudioBito::cantar(CHIRP_HAPPY, true);
+      if (s & Nave::LUZ) AudioBito::cantar(CHIRP_CURIOUS, true);
+      if (s & Nave::ENOJO) AudioBito::cantar(CHIRP_SAD, true);
+      if (s & Nave::ESTRELLA) AudioBito::cantar(Canto(ESTRELLA_1 + nave.encendidas - 1), true);
+    }
+    if (s & Nave::PREMIO)
+      mensajes.pedirExacta(nave.estrellas() == 3 ? FRASE_TRES : nave.estrellas() == 2 ? FRASE_DOS : FRASE_UNA,
+                           ahora, Carga::visible(), 6000);
+    if (s & Nave::FIN) cerrarJuegos(ahora);
+  }
+  if (bengala.activa()) {
+    const uint8_t s = bengala.actualizar(ahora);
+    if (suena && (s & Bengala::PRENDIO)) AudioBito::cantar(CHIRP_CURIOUS, true);
+    if (s & Bengala::APAGO) {
+      mensajes.pedirExacta(FRASE_LINDA, ahora, Carga::visible(), 3800);
+      if (suena) AudioBito::cantar(CHIRP_HAPPY, true);
+    }
+    if (s & Bengala::FIN) cerrarJuegos(ahora);
+  }
+}
+
+// La mano derecha de la pantalla, para lo que sostiene en alto.
+void manoAlta(const Pose &p, float escala, float &x, float &y) {
+  const float a = clampf(p.brazo + p.brazoDer, 0.f, 1.2f), e = escala / 100.f;
+  x = float(BITO_CENTER_X + lienzo->correVisible) + (p.bodyDX + 72.f + 18.f * a) * e;
+  y = float(BITO_SOMBRA_Y) + (bitoY(158.f, p.bodyDY) - 52.f * a - float(BITO_SOMBRA_Y)) * e;
+}
+
+void limpiarCara(Pose &p) {
+  p.ojoFeliz = p.ojoLlanto = p.llanto = p.cejaTriste = p.cejaPlana = p.brilloHumedo = 0.f;
+  p.enojo = p.pisoton = p.pisotonIzq = p.rubor = p.asombro = p.bocaAbierta = p.lengua = 0.f;
+  p.brazo = p.brazoDer = p.hojaCaida = p.miradaX = p.miradaY = p.bodyDX = 0.f;
+  p.bocaCurva = 0.72f;
+  p.bocaAncho = 34.f;
+}
+
+void aplicarNave(Pose &p) {
+  if (!nave.activa()) return;
+  limpiarCara(p);
+  const float t = nave.t;
+  p.brazoDer = nave.brazo;
+  p.miradaX = clampf((nave.x - 120.f) * 0.06f, -6.f, 6.f);
+  p.miradaY = -4.f;
+  if (nave.fase == Nave::PEGADA) {
+    p.ojoFeliz = p.bocaCurva = p.ojoAbierto = 1.f;
+    p.bocaAncho = 42.f;
+    p.brazo = 0.8f * suave(t / 0.3f);
+    p.brazoDer = 0.f;
+    p.bodyDY -= 13.f * fabsf(sinf(t * 7.f));
+  } else if (nave.fase == Nave::RAYO) {
+    // Sube, se sacude y vuelve al piso con las hojas despeinadas.
+    const float sube = nave.levanta() / 34.f, luz = nave.luz();
+    p.bodyDX = 5.f * sinf(t * 26.f) * sube;
+    p.sombra = 1.f - 0.45f * sube;
+    p.hojaAgite = 9.f * sinf(t * 22.f) * luz;
+    if (t < 3.45f) {
+      p.asombro = clampf((t - 0.5f) * 3.f, 0.f, 1.f);
+      p.brazo = (0.5f + 0.25f * sinf(t * 20.f)) * sube;
+      p.miradaX = 0.f;
+      if (t > 0.8f) {
+        p.bocaAbierta = 0.5f;
+        p.bocaAncho = 20.f;
+      }
+    }
+  } else if (nave.fase == Nave::ESTRELLAS) {
+    p.miradaX = 0.f;
+    p.brazoDer = 0.f;
+    const int n = nave.estrellas();
+    if (!nave.listo) p.asombro = 0.3f;
+    else if (n == 3) {
+      p.ojoFeliz = p.bocaCurva = p.ojoAbierto = 1.f;
+      p.bocaAncho = 42.f;
+      p.brazo = 0.85f + 0.1f * sinf(t * 14.f);
+      p.bodyDY -= 17.f * fabsf(sinf(t * 6.5f));
+    } else if (n == 2) {
+      p.ojoFeliz = p.bocaCurva = p.ojoAbierto = 1.f;
+      p.bocaAncho = 42.f;
+      p.brazo = 0.35f + 0.3f * fabsf(sinf(t * 9.f));
+      p.bodyDY -= 4.f * fabsf(sinf(t * 9.f));
+    } else {
+      p.bocaCurva = 1.f;
+      p.brazoDer = 0.75f + 0.18f * sinf(t * 9.f);
+    }
+  }
+  if (nave.enojo > 0.f) {
+    const float k = clampf(nave.enojo * 3.f, 0.f, 1.f);
+    p.enojo = 0.95f * k;
+    p.rubor = 0.7f * k;
+    p.pisoton = k * fabsf(sinf(nave.total * 9.f));
+    p.brazo = -0.35f * k;
+    p.brazoDer *= 1.f - k;
+    p.bocaCurva = lerpf(p.bocaCurva, -0.9f, k);
+    p.bocaAncho = lerpf(p.bocaAncho, 21.f, k);
+  }
+}
+
+void aplicarBengala(Pose &p) {
+  if (!bengala.activa()) return;
+  limpiarCara(p);
+  const float t = bengala.t;
+  const bool arde = bengala.arde();
+  p.brazo = -0.1f;
+  p.brazoDer = 0.72f + 0.03f * sinf(t * 2.5f);
+  p.hojaVaiven = 1.5f * sinf(t * 1.8f);
+  if (arde) {
+    p.miradaX = 5.f;
+    p.miradaY = -2.5f + 3.f * bengala.consumida();
+    p.asombro = 0.5f;
+    p.bocaCurva = 1.f;
+    p.bocaAncho = 38.f;
+    if (t < Bengala::PRENDE_S + 1.8f) {
+      p.bocaAbierta = 0.38f;
+      p.bocaAncho = 18.f;
+    }
+  }
+  if (bengala.mas > 0.f || t > Bengala::APAGA_S + 1.2f) {
+    p.ojoFeliz = p.bocaCurva = p.ojoAbierto = 1.f;
+    p.bocaAbierta = 0.f;
+    p.bocaAncho = 42.f;
+  }
+  if (bengala.mas > 0.f) p.bodyDY -= 6.f * fabsf(sinf(t * 8.f));
+  float mx, my;
+  manoAlta(p, float(crecimiento.escala), mx, my);
+  bengala.sostener(mx, my);
+}
+
+// Van sobre BITO ya dibujado: el cielo solo pinta donde quedó el fondo.
+void dibujarJuegosMenu(Objetos::Tela &g) {
+  if (nave.activa()) {
+    float mx, my;
+    manoAlta(poseVisible, float(Nave::ESCALA), mx, my);
+    Nave::cielo(g, C_FONDO, nave.total * 2.5f, nave.total);
+    Nave::dibujar(g, nave, mx, my);
+    return;
+  }
+  Nave::cielo(g, C_FONDO, bengala.t * 2.5f, bengala.t);
+  Bengala::varilla(g, bengala);
+  Bengala::iluminar(g, bengala);
+  Bengala::chispas(g, bengala);
 }
 
 // Curioso con las nubes, asustado con lo gris, enojado con la lluvia.
@@ -2744,6 +2934,8 @@ void actualizarAnimacion(uint32_t ahora) {
   aplicarTormenta(ahora, p);
   aplicarRegalo(ahora, p);
   aplicarPreguntar(ahora, p);
+  aplicarNave(p);
+  aplicarBengala(p);
   if (poseJuego.activo && reaccion == REACCION_NADA && !saltando) {
     const float peso = poseJuego.peso;
     p.miradaX = lerpf(p.miradaX, poseJuego.miradaX, peso);
@@ -3132,6 +3324,8 @@ void acomodarBito() {
   const bool contesta = preguntar.activo && preguntar.ficha != Preguntar::NOMBRE;
   ladoPregunta += ((contesta ? 1.f : 0.f) - ladoPregunta) * 0.22f;
   if (!contesta && ladoPregunta < 0.02f) ladoPregunta = 0.f;
+  ladoNave += ((nave.activa() ? 1.f : 0.f) - ladoNave) * 0.22f;
+  if (!nave.activa() && ladoNave < 0.02f) ladoNave = 0.f;
   corrimiento += ((planta && !preguntar.activo ? -24.f - 4.f * (crecimiento.escala - 75) / 25.f : 0.f) - corrimiento) * 0.1f;
   if (!planta && corrimiento > -0.5f) corrimiento = 0.f;
   lienzo->corre = iround(corrimiento) + iround(lerpf(ocupacion.x, -64.f, ladoPregunta)) + bano.lugar(ultimoCuadro) +
@@ -3172,6 +3366,8 @@ void dibujarBito(Lienzo &g, const Pose &p) {
 
   g.fillEllipse(BITO_CENTER_X, BITO_SOMBRA_Y, iround(68.f * p.sombra), iround(8.f * p.sombra),
                 C_SOMBRA);
+  // La sombra queda en el piso.
+  g.alza = iround(nave.levanta());
 
   dibujarPie(g, iround(bitoX(86.f, 0.f)), iround(bitoY(202.f, 0.f) - 9.f * p.pisotonIzq));
   dibujarPie(g, iround(bitoX(154.f, 0.f)), iround(bitoY(202.f, 0.f) - 9.f * p.pisoton));
@@ -3391,12 +3587,16 @@ void presentarCuadro() {
                         C_CUERPO, C_PANZA, C_CONTORNO, C_SOMBRA,
                         Vida::plazoNacer(Vida::estado().cuidados));
     } else {
-      lienzo->escala = iround(lerpf(float(crecimiento.escala), 62.f, ladoPregunta));
+      lienzo->escala = iround(lerpf(lerpf(float(crecimiento.escala), 62.f, ladoPregunta), float(Nave::ESCALA), ladoNave));
       lienzo->corre = corre;
       if (bano.ausente()) lienzo->fillScreen(C_FONDO);
       else dibujarBito(*lienzo, poseVisible);
       lienzo->escala = 100;
-      lienzo->corre = 0;
+      lienzo->corre = lienzo->alza = 0;
+      if (nave.activa() || bengala.activa()) {
+        Objetos::Tela tela{lienzo->getBuffer(), lienzo->width(), lienzo->height(), lienzo->origenY};
+        dibujarJuegosMenu(tela);
+      }
       dibujarBano(*lienzo, ultimoCuadro);
       if (ocupacion.leyendo()) {
         const float e = float(crecimiento.escala) / 100.f;
@@ -3591,6 +3791,8 @@ void cambiarRutina(uint32_t ahora, bool ajuste, bool dormia) {
     regalo.olvidar();
     ocupacion.olvidar();
     preguntar.cerrar();
+    nave.cerrar();
+    bengala.cerrar();
     juegoPedido = false;
     Diario::guardar();
     // Si despierta al mediodía sin haber ido, que elija otro momento.
@@ -3897,6 +4099,7 @@ void loop() {
     atenderPreguntar(ahora);
     if (vigiliaNormal) {
       atenderTormenta(ahora);
+      atenderJuegosMenu(ahora);
       atenderHambre(ahora);
       atenderSiesta(ahora);
     }

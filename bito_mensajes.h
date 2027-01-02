@@ -43,6 +43,10 @@ constexpr Frase FRASE_CUENTO{"¡Qué lindo cuento!", ESPONTANEA, CUALQUIERA, GEN
 constexpr Frase FRASE_RECARGA{"Necesito recargarme", ESPONTANEA, CUALQUIERA, GENERAL, AVISO};
 constexpr Frase FRASE_SIESTA{"Me hago una siestita", ESPONTANEA, CUALQUIERA, GENERAL, AVISO};
 constexpr Frase FRASE_VOLVISTE{"¡Volviste!", AFECTIVA, CUALQUIERA, GENERAL, AVISO};
+constexpr Frase FRASE_UNA{"¡Otra vez!", ESPONTANEA, CUALQUIERA, GENERAL, AVISO};
+constexpr Frase FRASE_DOS{"¡Muy bien!", ESPONTANEA, CUALQUIERA, GENERAL, AVISO};
+constexpr Frase FRASE_TRES{"¡Genial!", ESPONTANEA, CUALQUIERA, GENERAL, AVISO};
+constexpr Frase FRASE_LINDA{"¡Qué linda!", ESPONTANEA, CUALQUIERA, GENERAL, AVISO};
 constexpr Frase FRASE_HAMBRE{"Tengo hambre", ESPONTANEA, CUALQUIERA, GENERAL, AVISO};
 constexpr Frase FRASE_FRUTA{"¡Qué rica fruta!", ESPONTANEA, CUALQUIERA, GENERAL, AVISO};
 

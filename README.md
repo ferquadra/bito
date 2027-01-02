@@ -60,7 +60,7 @@ Y es único: su vida queda guardada en el aparato, con su edad, sus comidas y su
     <td align="center" valign="top">
       <img src="./imagenes/menu.gif" width="240" alt="Un menú con cinco opciones y BITO cantando al elegir Cantar"><br>
       <strong>Elegí qué pasa</strong><br>
-      El botón «-» abre un menú con letra grande y dibujos: regalo, cantar, planta, libro, tormenta, jugar, siesta o baño. Con «Preguntar» te cuenta cómo está. Funciona a cualquier hora: si está dormido, se despierta.
+      El botón «-» abre un menú con letra grande y dibujos: regalo, cantar, planta, libro, tormenta, jugar, siesta o baño. También la nave y la estrellita, dos juegos que solo están ahí. Con «Preguntar» te cuenta cómo está. Funciona a cualquier hora: si está dormido, se despierta.
     </td>
   </tr>
 </table>

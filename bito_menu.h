@@ -16,18 +16,21 @@ using Objetos::Punto;
 using Objetos::Tela;
 
 enum Evento : uint8_t { NADA, REGALO, CANTAR, TORMENTA, PLANTA, LIBRO, PREGUNTAR, JUGAR, SIESTA,
-                       BANO, CAMINAR };   // CAMINAR no está en el menú: lo elige él al final de Preguntar
+                       BANO, CAMINAR, NAVE, ESTRELLITA };   // CAMINAR no está en el menú: lo elige él al final de Preguntar
 struct Opcion { const char *texto; Evento evento; };
 constexpr Opcion OPCIONES[] = {
   {"Preguntar", PREGUNTAR},
   {"Regalo", REGALO},
+  {"Nave", NAVE},
   {"Cantar", CANTAR},
   {"Planta", PLANTA},
-  {"Libro", LIBRO},
   // Segunda página
+  {"Libro", LIBRO},
+  {"Estrellita", ESTRELLITA},
   {"Tormenta", TORMENTA},
   {"Jugar", JUGAR},
   {"Siesta", SIESTA},
+  // Tercera página
   {"Baño", BANO},
 };
 constexpr int CUANTAS = sizeof(OPCIONES) / sizeof(OPCIONES[0]);
@@ -110,6 +113,21 @@ inline void icono(Tela &g, Evento e, float x, float y, float talla = 1.f) {
     const Marco r(x, y + 1.f, 0.f, 0.8f, 0.8f);
     Regalos::caja(g, r);
     Regalos::tapa(g, r);
+  } else if (e == NAVE) {
+    o(0, -7, 12, 12, 0x3E6D86), o(0, -7, 10.5f, 10.5f, 0x8FDDE8), o(0, -5, 5.5f, 6.5f, 0x6DBB4A);
+    o(-2.2f, -6.5f, 1.3f, 1.9f, 0x173322), o(2.2f, -6.5f, 1.3f, 1.9f, 0x173322);
+    o(0, 4, 24, 8, 0x4A3F78), o(0, 3, 22, 6.2f, 0xA58AE8);
+    o(-13, 4, 2.2f, 2, 0xFFD34D), o(0, 5.5f, 2.2f, 2, 0xFF7A6B), o(13, 4, 2.2f, 2, 0xFFD34D);
+  } else if (e == ESTRELLITA) {
+    const Punto pie = m.llevar(-15, 22), arde = m.llevar(5, -7);
+    Objetos::linea(g, pie, arde, 3.6f * K, Objetos::color(0x7A8290));
+    for (int i = 0; i < 10; ++i) {
+      const int a = i * 64 / 10 + 2;
+      const float l = i & 1 ? 12.f : 17.f;
+      Objetos::linea(g, arde, {arde.x + K * l * Objetos::coseno64(a), arde.y + K * l * Objetos::seno64(a)}, 2.4f * K,
+                     Objetos::color(i & 1 ? 0xE8642C : 0xF2A51E));
+    }
+    o(5, -7, 4.5f, 4.5f, 0xFFC93C);
   } else if (e == PREGUNTAR) {
     // Globo con signo de pregunta.
     const Punto cola[] = {{-10, 8}, {2, 12}, {-13, 23}};

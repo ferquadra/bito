@@ -33,6 +33,17 @@ int main() {
         }
         continue;
       }
+      if (tipo >= ESTRELLA_1 && tipo <= ESTRELLA_3) {
+        // Cada estrella suena más aguda que la anterior.
+        static int previa = 0;
+        const int hz = m.notas[0].inicioHz;
+        assert(m.cantidad == (tipo == ESTRELLA_3 ? 2 : 1) && hz > 600 && m.notas[m.cantidad - 1].finHz < 1700);
+        if (!semilla) {
+          assert(tipo == ESTRELLA_1 || hz > previa + 150);
+          previa = hz;
+        }
+        continue;
+      }
       if (tipo >= GOLPECITO) {
         const bool motivo = tipo == PRIMER_MOTIVO;
         assert(m.cantidad == (motivo ? 4 : tipo == GOLPECITO ? 1 : 3));

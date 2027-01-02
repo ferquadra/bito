@@ -69,7 +69,8 @@ int main() {
   assert(!e.comidaNueva && e.comidas == 1);
   e.actualizar(e.desde + Merienda::COMIDA_MS, Merienda::OFERTA_MS + 604000, vivo, true);
   assert(e.fase == Merienda::CALMA);
-  assert(e.hambre(Merienda::OFERTA_MS + 604000) == 1000);
+  // La fruta saca cuarenta puntos, no todo.
+  if (!BITO_FAST_TEST) assert(e.hambre(Merienda::OFERTA_MS + 604000) == Merienda::OFERTA_MS + 603000 - Merienda::FRUTA_MS + 1000);
   assert(!e.pideFrase(Merienda::OFERTA_MS + 604000, vivo));
   assert(!e.ofertaConsumida);
 
@@ -128,6 +129,29 @@ int main() {
   assert(aviso.valida());
   aviso.fraseHambre = 1;
   assert(!aviso.valida());
+
+  // Cada fruta baja cuarenta puntos. La siguiente no viene sola: se pide.
+  const struct { int hambre, una, dos; } CASOS[] = {{10, 0, 0}, {40, 0, 0}, {60, 20, 0}, {80, 40, 0}, {100, 60, 20}, {500, 60, 20}};
+  for (const auto &c : CASOS) {
+    Merienda::Escena m;
+    m.azar = fijo;
+    const uint64_t vida = 10 * Merienda::HAMBRE_MS;
+    m.reiniciar(vida - Merienda::HAMBRE_MS * c.hambre / 100, 0, 0);
+    uint32_t t = 1000;
+    for (int n = 1; n <= 2; ++n) {
+      assert(m.ofrecer(t));
+      do {
+        m.actualizar(t += 20, vida, vivo, true);
+        if (m.fase == Merienda::ESPERA) m.empezarComida(t);
+      } while (m.fase != Merienda::CALMA);
+      assert(m.comidas == uint32_t(n));
+      assert(m.hambre(vida) * 100 / Merienda::HAMBRE_MS == uint64_t(n == 1 ? c.una : c.dos));
+      if (n == 1) for (int i = 0; i < 500; ++i) {
+        m.actualizar(t += 20, vida, vivo, true);
+        assert(m.fase == Merienda::CALMA);
+      }
+    }
+  }
 
   std::puts("MERIENDA_OK");
 

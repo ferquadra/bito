@@ -2,7 +2,7 @@
 
 #include <stdint.h>
 
-// BITO 1.10.0 · configuración para uso normal.
+// BITO 1.10.1 · configuración para uso normal.
 // Ajustar acá después de mirar la pantalla real.
 
 constexpr int BITO_CENTER_X = 120;
@@ -109,6 +109,10 @@ constexpr uint32_t BITO_CANCION_CARICIA_MS = BITO_FAST_TEST ? 8000 : 45000;
 constexpr uint32_t BITO_RECIEN_CANTO_MS = BITO_FAST_TEST ? 10000 : 120000;
 // Sin que nadie lo toque ni lo mueva: a las dos horas baja el brillo y a las
 // cuatro duerme una siesta.
+// Con más hambre que esto se enoja. Sin que nadie lo toque este rato, despierto,
+// se pone triste. Solo cambia la cara: sigue haciendo lo mismo de siempre.
+constexpr int BITO_HAMBRE_ENOJO = 60;
+constexpr uint32_t BITO_SOLO_MS = BITO_FAST_TEST ? 45000 : 90UL * 60000;
 constexpr uint32_t BITO_TENUE_MS = BITO_FAST_TEST ? 60000 : 2UL * 3600000;
 constexpr int BITO_BRILLO_TENUE = 90;  // de 255: cerca de un tercio
 constexpr uint32_t BITO_SIESTA_MS = BITO_FAST_TEST ? 120000 : 4UL * 3600000;

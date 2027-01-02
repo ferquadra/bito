@@ -6,12 +6,14 @@
 #include "bito_incubacion.h"
 
 // Vigilia desde la última comida. El sueño no suma. Sin deuda ni castigo.
+// Cada fruta baja una parte: con mucha hambre necesita más de una.
 namespace Merienda {
 enum Fase : uint8_t { CALMA, INDICIO, CRECE, ESPERA, GUARDA, COMIDA };
 
 constexpr uint64_t INDICIO_MS = BITO_FAST_TEST ? 40000ULL : 2ULL * 3600000ULL;
 constexpr uint64_t OFERTA_MS = BITO_FAST_TEST ? 60000ULL : 3ULL * 3600000ULL;
 constexpr uint64_t HAMBRE_MS = BITO_FAST_TEST ? 80000ULL : 4ULL * 3600000ULL;
+constexpr uint64_t FRUTA_MS = HAMBRE_MS * 2 / 5;  // cada fruta saca 40 puntos de 100
 constexpr uint32_t INDICIO_DUR_MS = 2000;
 constexpr uint32_t CALMA_INDICIO_MIN_MS = BITO_FAST_TEST ? 20000 : 20UL * 60000UL;
 constexpr uint32_t CALMA_INDICIO_MAX_MS = BITO_FAST_TEST ? 28000 : 28UL * 60000UL;
@@ -77,6 +79,13 @@ struct Escena {
 
   uint64_t hambre(uint64_t actividad) const {
     return actividad > actividadComida ? actividad - actividadComida : 0;
+  }
+
+  // Hambre que le queda después de una fruta. Más de cuatro horas no suma deuda.
+  uint64_t resto(uint64_t actividad) const {
+    uint64_t h = hambre(actividad);
+    if (h > HAMBRE_MS) h = HAMBRE_MS;
+    return h > FRUTA_MS ? h - FRUTA_MS : 0;
   }
 
   bool pideFrase(uint64_t actividad, uint8_t etapa) const {
@@ -217,7 +226,7 @@ struct Escena {
           registrada = true;
           comidaNueva = true;
           if (comidas < UINT32_MAX) ++comidas;
-          actividadComida = actividad;
+          actividadComida = actividad - resto(actividad);
         }
         if (dt >= COMIDA_MS) {
           fase = CALMA;

@@ -1,4 +1,4 @@
-// BITO 1.10.0 · mascota virtual | Waveshare ESP32-C6-Touch-LCD-1.54
+// BITO 1.10.1 · mascota virtual | Waveshare ESP32-C6-Touch-LCD-1.54
 // Vida autónoma, interacción táctil, mensajes y canto local.
 // Hall permanece intacto en ~/ESP32/Hall/. Sin red, captura ni microSD.
 
@@ -85,6 +85,7 @@ Menu::Evento ultimaDespedida = Menu::NADA;
 uint8_t preguntaVista = 0;
 int valorPregunta = 0;
 const char *unidadPregunta = nullptr;
+float humorEnojo = 0.f, humorTriste = 0.f;
 float ladoPregunta = 0.f;  // 0 al centro, 1 a la izquierda y más chico
 uint32_t cuadrosPorSegundo = 0, cuadrosMarca = 0, cuadrosDesde = 0;
 bool juegoPedido = false, siestaPedida = false;
@@ -762,7 +763,7 @@ void atenderSerial(uint32_t ahora) {
                     unsigned(animo.transcurrido), ensayoPensativo, felicidad);
       Serial.printf("escala=%u oro=%u creciendo=%d\n", unsigned(crecimiento.escala),
                     unsigned(crecimiento.oro), crecimiento.activo);
-      Serial.printf("BITO 1.10.0 ms=%u cuadros=%u max_ms=%u heap=%u min=%u bloque=%u "
+      Serial.printf("BITO 1.10.1 ms=%u cuadros=%u max_ms=%u heap=%u min=%u bloque=%u "
                     "touch=%d audio=%d carteles=%u visible=%d cantos_idle=%u rapido=%d juegos=%d\n",
                     unsigned(ahora), unsigned(cuadros), unsigned(intervaloMaximo),
                     unsigned(ESP.getFreeHeap()), unsigned(ESP.getMinFreeHeap()),
@@ -1516,6 +1517,41 @@ void aplicarRutina(uint32_t ahora, Pose &p) {
   }
 }
 
+bool estaSolo() {
+  return compania.enVigilia && compania.sinContacto(Vida::estado().actividadMs) >= BITO_SOLO_MS;
+}
+
+// La cara de fondo: enojado con mucha hambre, triste si nadie lo toca hace rato.
+// No cambia lo que hace, y cualquier escena o mimo la tapa.
+void aplicarHumor(uint32_t ahora, Pose &p) {
+  const bool tapa = descanso.dormido() || descanso.despertando || descanso.cabeceando ||
+                    descanso.etapa == Descanso::SOMNOLENCIA || Vida::estado().etapa == Vida::HUEVO ||
+                    nacimiento.presentando || crecimiento.activo || Bateria::baja() || modoDemo ||
+                    reaccion != REACCION_NADA || juego.activo() || bano.activo() || momento.activo() || enEscena() ||
+                    ocupacion.leyendo() || Merienda::escena().fase == Merienda::COMIDA || paseo.enRegreso(ahora) ||
+                    (celebraCargaHasta && ahora < celebraCargaHasta);
+  const bool hambre = !tapa && porcentajeHambre() > BITO_HAMBRE_ENOJO;
+  const bool solo = !tapa && !hambre && estaSolo();
+  humorEnojo += ((hambre ? 1.f : 0.f) - humorEnojo) * 0.08f;
+  humorTriste += ((solo ? 1.f : 0.f) - humorTriste) * 0.08f;
+  // Un mimo o una escena cambian la cara en el momento.
+  if (tapa) humorEnojo *= 0.6f, humorTriste *= 0.6f;
+  const float e = humorEnojo < 0.02f ? 0.f : humorEnojo, t = humorTriste < 0.02f ? 0.f : humorTriste;
+  if (e + t <= 0.f) return;
+  const float u = fminf(1.f, e + t), calla = 1.f - clampf(p.canto, 0.f, 1.f);
+  p.ojoFeliz *= 1.f - u;
+  p.cejaPlana *= 1.f - u;
+  p.cejaTriste = lerpf(p.cejaTriste * (1.f - u), 0.8f, t);
+  p.brilloHumedo = fmaxf(p.brilloHumedo * (1.f - e), t);
+  p.enojo = fmaxf(p.enojo, 0.9f * e);
+  p.rubor = fmaxf(p.rubor, 0.6f * e);
+  p.ojoAbierto *= 1.f - 0.15f * e;
+  p.hojaCaida = lerpf(p.hojaCaida, 0.7f, t);
+  p.brazo = lerpf(p.brazo, e > t ? -0.35f : -0.8f, u);
+  p.bocaCurva = lerpf(p.bocaCurva, e > t ? -0.9f : -0.75f, u * calla);
+  p.bocaAncho = lerpf(p.bocaAncho, e > t ? 21.f : 27.f, u * calla);
+}
+
 void actualizarAnimo(uint32_t ahora) {
   const bool anterior = animo.activo();
   const bool prioridad = Vida::estado().etapa < Vida::JUVENTUD ||
@@ -1527,6 +1563,7 @@ void actualizarAnimo(uint32_t ahora) {
                      !digitalRead(BITO_PA_CTRL) && !juego.activo() && !bano.activo() && !momento.activo() &&
                      !enEscena() && !ocupacion.leyendo();
   if (prioridad) ensayoPensativo = false;
+  animo.solo = estaSolo();
   if (ensayoPensativo && !pausa && libre) {
     animo.pensar(ahora, BITO_TRISTE_MIN_MS);
     ensayoPensativo = false;
@@ -2126,10 +2163,17 @@ void aplicarPreguntar(uint32_t ahora, Pose &p) {
     p.hojaAgite += 2.5f * sinf(ms * 0.014f);
   } else if (preguntar.ficha == Preguntar::HAMBRE) {
     const float h = clampf((float(v) - 25.f) / 65.f, 0.f, 1.f);
-    p.bocaCurva = lerpf(0.9f, -0.5f, h);
+    p.bocaCurva = lerpf(0.9f, -0.2f, h);
     p.bocaAncho = lerpf(30.f, 19.f, h);
     p.hojaCaida = lerpf(p.hojaCaida, 0.6f, h);
-    p.cejaTriste = h > 0.3f ? entra : 0.f;
+    // Pasado el límite se enoja, igual que en la pantalla de siempre.
+    if (v > BITO_HAMBRE_ENOJO) {
+      p.enojo = 0.9f * entra;
+      p.rubor = 0.6f * entra;
+      p.hojaCaida = 0.f;
+      p.bocaCurva = -0.9f;
+      p.bocaAncho = 21.f;
+    }
     // La panza le hace ruido.
     p.squashY *= 1.f + 0.014f * h * sinf(ms * 0.03f);
   } else if (preguntar.ficha == Preguntar::ENERGIA) {
@@ -2175,7 +2219,7 @@ void dibujarTecnica(Objetos::Tela &g) {
   const auto &d = Diario::libreta();
   const uint16_t claro = Objetos::color(0xFFFBE9), oro = Objetos::color(0xFFC84A);
   char t[48];
-  Preguntar::renglon(g, 0, "BITO 1.10.0", oro);
+  Preguntar::renglon(g, 0, "BITO 1.10.1", oro);
   snprintf(t, sizeof(t), "Vida %08X", unsigned(Vida::estado().id));
   Preguntar::renglon(g, 1, t, claro);
   snprintf(t, sizeof(t), "Batería %u mV", unsigned(Bateria::milivoltios()));
@@ -2640,6 +2684,7 @@ void actualizarAnimacion(uint32_t ahora) {
 
   aplicarRutina(ahora, p);
   aplicarOcupacion(ahora, p);
+  aplicarHumor(ahora, p);
   aplicarMerienda(ahora, p);
   aplicarBano(ahora, p);
   aplicarMomento(ahora, p);
@@ -2879,7 +2924,8 @@ void actualizarMensajesYCanto(uint32_t ahora) {
   const Compania::Plazos plazos = Compania::plazosDe(compania.modo);
   mensajes.fijarPausa(plazos.cartelMin, plazos.cartelMax);
   const bool pideHambre = Merienda::escena().pideFrase(Vida::estado().actividadMs, Vida::estado().etapa);
-  mensajes.actualizar(ahora, visible, ocupado || ocupacion.leyendo() || descanso.velada, azarEntre,
+  // Con cara de enojado o triste no dice que está feliz.
+  mensajes.actualizar(ahora, humorEnojo + humorTriste > 0.5f ? SERIO : visible, ocupado || ocupacion.leyendo() || descanso.velada, azarEntre,
                       descanso.etapa == Descanso::SOMNOLENCIA, Bateria::baja(),
                       Vida::estado().etapa, Vida::estado().edadEtapa(),
                       pideHambre,

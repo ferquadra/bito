@@ -10,6 +10,7 @@ struct Animo {
   Fase fase = BASE, origen = BASE;
   uint32_t transcurrido = 0, duracion = 0, penaMs = 0;
   uint32_t ultima = 0;
+  bool solo = false;  // hace rato que nadie lo toca: la pena solo aparece así
 
   bool activo() const { return fase != BASE; }
   Fase gesto() const { return fase == RECUPERA ? origen : fase; }
@@ -43,7 +44,7 @@ struct Animo {
       const uint32_t opcion = azar(0, 2);
       if (!opcion) return programar(ahora, azar);
       if (opcion == 1) return pasar(EXPLORA, BITO_EXPLORAR_MS);
-      pensar(ahora, azar(0, 2) == 0 ? azar(BITO_TRISTE_MIN_MS, BITO_TRISTE_MAX_MS) : 0);
+      pensar(ahora, solo && azar(0, 2) == 0 ? azar(BITO_TRISTE_MIN_MS, BITO_TRISTE_MAX_MS) : 0);
     } else if (fase == PIENSA && penaMs) {
       pasar(PENA, penaMs);
     } else if (fase == RECUPERA) {

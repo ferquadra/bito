@@ -13,6 +13,7 @@ int main() {
   for (opcion = 0; opcion < 3; ++opcion) {
     for (rama = 0; rama < 3; ++rama) {
       Animo a;
+      a.solo = true;
       sorteos = 0;
       uint32_t t = UINT32_MAX - 10000;
       a.programar(t, azar);
@@ -40,6 +41,18 @@ int main() {
       assert(a.fase == Animo::RECUPERA);
       a.actualizar(t += 8000, false, false, true, azar);
       assert(!a.activo() && a.visible(MUY_CONTENTO) == MUY_CONTENTO);
+    }
+  }
+  // Acompañado nunca le da pena al azar.
+  {
+    Animo b;
+    uint32_t t = 1000;
+    opcion = 2, rama = 0;
+    b.programar(t, azar);
+    for (int i = 0; i < 200; ++i) {
+      sorteos = 0;
+      b.actualizar(t += 60000, false, false, true, azar);
+      assert(b.fase != Animo::PENA);
     }
   }
   Animo a;

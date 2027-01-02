@@ -1,4 +1,4 @@
-// BITO 1.10.2 · mascota virtual | Waveshare ESP32-C6-Touch-LCD-1.54
+// BITO 1.10.3 · mascota virtual | Waveshare ESP32-C6-Touch-LCD-1.54
 // Vida autónoma, interacción táctil, mensajes y canto local.
 // Hall permanece intacto en ~/ESP32/Hall/. Sin red, captura ni microSD.
 
@@ -764,7 +764,7 @@ void atenderSerial(uint32_t ahora) {
                     unsigned(animo.transcurrido), ensayoPensativo, felicidad);
       Serial.printf("escala=%u oro=%u creciendo=%d\n", unsigned(crecimiento.escala),
                     unsigned(crecimiento.oro), crecimiento.activo);
-      Serial.printf("BITO 1.10.2 ms=%u cuadros=%u max_ms=%u heap=%u min=%u bloque=%u "
+      Serial.printf("BITO 1.10.3 ms=%u cuadros=%u max_ms=%u heap=%u min=%u bloque=%u "
                     "touch=%d audio=%d carteles=%u visible=%d cantos_idle=%u rapido=%d juegos=%d\n",
                     unsigned(ahora), unsigned(cuadros), unsigned(intervaloMaximo),
                     unsigned(ESP.getFreeHeap()), unsigned(ESP.getMinFreeHeap()),
@@ -2272,7 +2272,7 @@ void dibujarTecnica(Objetos::Tela &g) {
   const auto &d = Diario::libreta();
   const uint16_t claro = Objetos::color(0xFFFBE9), oro = Objetos::color(0xFFC84A);
   char t[48];
-  Preguntar::renglon(g, 0, "BITO 1.10.2", oro);
+  Preguntar::renglon(g, 0, "BITO 1.10.3", oro);
   snprintf(t, sizeof(t), "Vida %08X", unsigned(Vida::estado().id));
   Preguntar::renglon(g, 1, t, claro);
   snprintf(t, sizeof(t), "Batería %u mV", unsigned(Bateria::milivoltios()));
@@ -2507,7 +2507,7 @@ void atenderTormenta(uint32_t ahora) {
   if (!tormenta.activa()) {
     const bool esperaBano = !bano.hecho && segundosLocales >= Bano::DESDE_S - 900 && segundosLocales <= Bano::HASTA_S;
     if (BITO_JUEGOS && BITO_JUEGO_TORMENTA && tormenta.vence(ahora) && banoLibre(ahora) && !esperaBano &&
-        !descanso.despertando && !Brillo::toca(ahora, descanso.ultimoContacto))
+        !descanso.despertando && ahora - descanso.ultimoContacto < BITO_PRESENCIA_MS)
       empezarTormenta(ahora);
     return;
   }

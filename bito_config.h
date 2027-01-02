@@ -2,7 +2,7 @@
 
 #include <stdint.h>
 
-// BITO 1.10.2 · configuración para uso normal.
+// BITO 1.10.3 · configuración para uso normal.
 // Ajustar acá después de mirar la pantalla real.
 
 constexpr int BITO_CENTER_X = 120;
@@ -116,7 +116,9 @@ constexpr int BITO_HAMBRE_ENOJO = 60;
 constexpr int BITO_HAMBRE_LLANTO = 100;
 constexpr uint32_t BITO_CONSUELO_MS = 20000, BITO_QUEJA_MS = 90000;
 constexpr uint32_t BITO_SOLO_MS = BITO_FAST_TEST ? 45000 : 90UL * 60000;
-constexpr uint32_t BITO_TENUE_MS = BITO_FAST_TEST ? 60000 : 2UL * 3600000;
+constexpr uint32_t BITO_TENUE_MS = BITO_FAST_TEST ? 30000 : 10UL * 60000;
+// La tormenta solo viene si hubo alguien cerca en este rato. No depende de la luz.
+constexpr uint32_t BITO_PRESENCIA_MS = BITO_FAST_TEST ? 60000 : 2UL * 3600000;
 constexpr int BITO_BRILLO_TENUE = 90;  // de 255: cerca de un tercio
 constexpr uint32_t BITO_SIESTA_MS = BITO_FAST_TEST ? 120000 : 4UL * 3600000;
 // Lectura: cuánto dura si nadie lo toca y cada cuánto saca un libro.

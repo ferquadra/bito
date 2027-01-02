@@ -6,7 +6,8 @@ int main() {
   Brillo b;
   uint32_t t = UINT32_MAX - 3000;
   assert(!Brillo::toca(t + BITO_TENUE_MS - 1, t) && Brillo::toca(t + BITO_TENUE_MS, t));
-  assert(BITO_TENUE_MS < BITO_SIESTA_MS);
+  assert(BITO_TENUE_MS < BITO_PRESENCIA_MS && BITO_PRESENCIA_MS < BITO_SIESTA_MS);
+  assert(BITO_TENUE_MS == (BITO_FAST_TEST ? 30000u : 600000u));
   assert(b.actualizar(t, false) == 255);
   // Baja de a poco, sin escalones grandes, y no sale del rango.
   int previo = b.actualizar(t, true);

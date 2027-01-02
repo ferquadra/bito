@@ -33,11 +33,11 @@ TIPO = """struct GlifoBito {
 """
 
 
-def generar(tamano, sufijo, archivo, previo):
+def generar(tamano, sufijo, archivo, previo, letras=LETRAS):
     font = ImageFont.truetype(io.BytesIO(ttf), tamano)
     pixels = bytearray()
     glyphs = []
-    for char in LETRAS:
+    for char in letras:
         mask, (x, y) = font.getmask2(char, mode="L", anchor="ls")
         image = Image.frombytes("L", mask.size, bytes(mask))
         box = image.getbbox() or (0, 0, 0, 0)
@@ -61,4 +61,6 @@ def generar(tamano, sufijo, archivo, previo):
 generar(20, "BITO", "bito_fuente.h", "#include <stdint.h>\n\n" + TIPO)
 # La letra del menú.
 generar(33, "MENU", "bito_fuente_menu.h", '#include "bito_fuente.h"\n')
+# Los números gigantes de «Preguntar».
+generar(66, "NUMERO", "bito_fuente_numero.h", '#include "bito_fuente.h"\n', "0123456789")
 (ROOT / "LICENSE-Nunito.txt").write_bytes(license_text)

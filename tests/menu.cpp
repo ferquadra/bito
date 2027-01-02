@@ -49,7 +49,7 @@ int main() {
     }
     assert(!memcmp(todo, tiras, sizeof todo) && !todo[240 * 240]);
     const uint16_t raya = Objetos::color(0x8FA9AC);
-    for (int k = 1; k < VISIBLES; ++k)
+    for (int k = 1; k < VISIBLES && k <= CUANTAS - m.primera; ++k)
       for (int x = 60; x < 230; ++x) assert(todo[(k * ALTO - 1) * 240 + x] == raya);
     m.siguiente(t);
   }

@@ -15,14 +15,20 @@ using Objetos::Marco;
 using Objetos::Punto;
 using Objetos::Tela;
 
-enum Evento : uint8_t { NADA, REGALO, CANTAR, TORMENTA, PLANTA, LIBRO };
+enum Evento : uint8_t { NADA, REGALO, CANTAR, TORMENTA, PLANTA, LIBRO, PREGUNTAR, JUGAR, SIESTA,
+                       BANO, CAMINAR };   // CAMINAR no está en el menú: lo elige él al final de Preguntar
 struct Opcion { const char *texto; Evento evento; };
 constexpr Opcion OPCIONES[] = {
+  {"Preguntar", PREGUNTAR},
   {"Regalo", REGALO},
   {"Cantar", CANTAR},
-  {"Tormenta", TORMENTA},
   {"Planta", PLANTA},
   {"Libro", LIBRO},
+  // Segunda página
+  {"Tormenta", TORMENTA},
+  {"Jugar", JUGAR},
+  {"Siesta", SIESTA},
+  {"Baño", BANO},
 };
 constexpr int CUANTAS = sizeof(OPCIONES) / sizeof(OPCIONES[0]);
 constexpr int VISIBLES = 5, ALTO = 48, LINEA = 3, TEXTO_X = 72;
@@ -39,11 +45,11 @@ struct Estado {
     actividad = ahora;
   }
   void cerrar() { abierto = false; }
-  // Al llegar al final vuelve al principio. Si no entran todas, corre la lista.
+  // De a cinco por página: al pasar la quinta cambia la página entera, y al
+  // final de la última vuelve a la primera.
   void siguiente(uint32_t ahora) {
     indice = uint8_t((indice + 1) % CUANTAS);
-    if (indice < primera) primera = indice;
-    if (indice >= primera + VISIBLES) primera = uint8_t(indice - VISIBLES + 1);
+    primera = uint8_t(indice / VISIBLES * VISIBLES);
     actividad = ahora;
   }
   Evento elegir() {
@@ -94,8 +100,8 @@ inline void banda(Tela &g, int y0, int y1, uint16_t c) {
   }
 }
 
-inline void icono(Tela &g, Evento e, float x, float y) {
-  constexpr float K = 0.84f;
+inline void icono(Tela &g, Evento e, float x, float y, float talla = 1.f) {
+  const float K = 0.84f * talla;
   const Marco m(x, y, 0.f, K, K);
   auto o = [&](float cx, float cy, float rx, float ry, uint32_t c) {
     Objetos::elipse(g, m, cx, cy, rx, ry, Objetos::color(c));
@@ -104,6 +110,42 @@ inline void icono(Tela &g, Evento e, float x, float y) {
     const Marco r(x, y + 1.f, 0.f, 0.8f, 0.8f);
     Regalos::caja(g, r);
     Regalos::tapa(g, r);
+  } else if (e == PREGUNTAR) {
+    // Globo con signo de pregunta.
+    const Punto cola[] = {{-10, 8}, {2, 12}, {-13, 23}};
+    Objetos::forma(g, m, cola, 3, Objetos::color(0x2FA58B));
+    o(0, -3, 21, 17, 0x2FA58B);
+    texto(&g, "?", int(x) - texto(nullptr, "?", 0, 0, 0) / 2, int(y) + 9, Objetos::color(0xFFFFFF));
+  } else if (e == JUGAR) {
+    o(0, 0, 19, 19, 0xD9573F), o(0, 0, 17.4f, 17.4f, 0xFFF6E6);
+    for (int i = 0; i < 3; ++i) {
+      static const uint32_t GAJO[3] = {0xF2694E, 0xFFC24B, 0x4FA8E0};
+      Punto p[8] = {{0, 0}};
+      for (int k = 0; k < 7; ++k) {
+        const float a = float(i) * 2.0944f + 0.35f + float(k) * 0.1745f;
+        p[k + 1] = {17.4f * cosf(a), 17.4f * sinf(a)};
+      }
+      Objetos::forma(g, m, p, 8, Objetos::color(GAJO[i]));
+    }
+    o(0, 0, 4.4f, 4.4f, 0xFFFFFF);
+  } else if (e == SIESTA) {
+    Punto luna[22];
+    for (int i = 0; i < 12; ++i) {
+      const float a = 0.5f + float(i) * 4.2f / 11.f;
+      luna[i] = {-3.f + 18.f * cosf(a), 1.f + 18.f * sinf(a)};
+    }
+    for (int i = 0; i < 10; ++i) {
+      const float a = 4.35f - float(i) * 3.2f / 9.f;
+      luna[12 + i] = {4.f + 13.5f * cosf(a), -3.5f + 13.5f * sinf(a)};
+    }
+    Objetos::forma(g, m, luna, 22, Objetos::color(0xF2B632));
+    for (int i = 0; i < 2; ++i) {
+      const float t = i ? 5.f : 7.f, zx = i ? 18.f : 7.f, zy = i ? -17.f : -3.f;
+      const Punto z[] = {{zx - t, zy - t}, {zx + t, zy - t}, {zx + t, zy - t + 3}, {zx - t + 4.5f, zy + t - 3},
+                         {zx + t, zy + t - 3}, {zx + t, zy + t}, {zx - t, zy + t}, {zx - t, zy + t - 3},
+                         {zx + t - 4.5f, zy - t + 3}, {zx - t, zy - t + 3}};
+      Objetos::forma(g, m, z, 10, Objetos::color(0x5E7FC4));
+    }
   } else if (e == CANTAR) {
     // Dos corcheas unidas y una suelta.
     const Punto barra[] = {{-12, -17}, {10, -22}, {10, -14}, {-12, -9}};
@@ -136,6 +178,27 @@ inline void icono(Tela &g, Evento e, float x, float y) {
     const Punto maceta[] = {{-13, 8}, {13, 8}, {9, 24}, {-9, 24}}, borde[] = {{-15, 5}, {15, 5}, {15, 11}, {-15, 11}};
     Objetos::forma(g, m, maceta, 4, Objetos::color(0xC76B3F));
     Objetos::forma(g, m, borde, 4, Objetos::color(0xE08655));
+  } else if (e == CAMINAR) {
+    // Dos huellas, una adelante de la otra.
+    for (int l = -1; l <= 1; l += 2) {
+      const float s = float(l), px = s * 10.5f, py = s * -5.f;
+      const uint32_t c = l < 0 ? 0xE8834A : 0x2FA58B;
+      o(px, py - 1, 7.f, 8.5f, c), o(px - s * 1.f, py + 10, 5.4f, 6.5f, c);
+      for (int i = 0; i < 4; ++i)
+        o(px + s * (-5.6f + 3.9f * float(i)), py - 13.2f + 0.55f * float(i * i), 2.5f - 0.22f * float(i), 2.9f - 0.22f * float(i), c);
+    }
+  } else if (e == BANO) {
+    // Inodoro de frente, con la tapa levantada.
+    auto caja = [&](float x0, float y0, float x1, float y1, uint32_t c) {
+      const Punto p[] = {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};
+      Objetos::forma(g, m, p, 4, Objetos::color(c));
+    };
+    caja(-15, -24, 15, -8, 0x7FA9BC), caja(-13, -22, 13, -8, 0xD6EAF2), caja(-17, -26, 17, -21, 0x7FA9BC);
+    caja(7, -18, 11, -15, 0xF2B632);
+    const Punto pieOscuro[] = {{-11, 8}, {11, 8}, {13, 24}, {-13, 24}}, pie[] = {{-9, 8}, {9, 8}, {10.5f, 22}, {-10.5f, 22}};
+    Objetos::forma(g, m, pieOscuro, 4, Objetos::color(0x7FA9BC));
+    Objetos::forma(g, m, pie, 4, Objetos::color(0xD6EAF2));
+    o(0, 3, 20, 12.5f, 0x7FA9BC), o(0, 2, 18, 10.5f, 0xF4FBFF), o(0, 1.5f, 12, 6.5f, 0x7FA9BC), o(0, 2.5f, 10.5f, 5, 0x4FA8E0);
   } else if (e == LIBRO) {
     for (int l = -1; l <= 1; l += 2) {
       const float s = float(l);
@@ -170,17 +233,19 @@ inline void dibujar(Tela &g, const Estado &e) {
       // Fondo claro detrás del dibujo, para que se vea igual de bien.
       Objetos::elipse(g, Marco(34.f, float(y + ALTO / 2)), 0, 0, 24.5f, 22.f, papel);
     }
+    // Si la página no se llena, también cierra la última opción.
+    if (i + 1 < VISIBLES && e.primera + i + 1 == CUANTAS)
+      banda(g, y + ALTO - LINEA / 2 - 1, y + ALTO - LINEA / 2 - 1 + LINEA, raya);
     icono(g, o.evento, 34.f, float(y + ALTO / 2 - 2));
     texto(&g, o.texto, TEXTO_X, y + 35, elegida ? claro : tinta);
   }
-  // Si hay más opciones que lugar, una marca al costado muestra por dónde va.
-  if (CUANTAS > VISIBLES) {
-    const int largo = 240 * VISIBLES / CUANTAS, desde = 240 * e.primera / CUANTAS;
-    for (int y = desde; y < desde + largo; ++y) {
-      if (y < g.origenY || y >= g.origenY + g.alto) continue;
-      uint16_t *l = g.pixeles + (y - g.origenY) * g.ancho;
-      for (int x = 235; x < 239; ++x) l[x] = raya;
-    }
+  // Un punto por página, con la actual más grande.
+  constexpr int PAGINAS = (CUANTAS + VISIBLES - 1) / VISIBLES;
+  for (int p = 0; p < PAGINAS && PAGINAS > 1; ++p) {
+    const bool actual = p == e.primera / VISIBLES;
+    const Marco m(230.f, 120.f + (float(p) - float(PAGINAS - 1) / 2.f) * 15.f);
+    Objetos::elipse(g, m, 0, 0, 6.2f, 6.2f, papel);
+    Objetos::elipse(g, m, 0, 0, actual ? 5.f : 3.2f, actual ? 5.f : 3.2f, actual ? Objetos::color(0xE8834A) : raya);
   }
 }
 }  // namespace Menu

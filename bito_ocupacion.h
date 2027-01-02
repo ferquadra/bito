@@ -19,6 +19,8 @@ constexpr uint32_t SACA_MS = 900, CIERRA_MS = 800, PAGINA_MS = 700, PAUSA_MS = 2
 constexpr float PASO_PX_S = 21.f, APURO_PX_S = 48.f;
 constexpr uint32_t PASO_MS = 420;
 constexpr int TAPAS = 5;
+constexpr int TRAMOS = 12;
+constexpr uint32_t CAMINATA_MAX_MS = 150000;  // si algo la traba, se olvida
 
 inline float suave(float t) { return t <= 0.f ? 0.f : t >= 1.f ? 1.f : t * t * (3.f - 2.f * t); }
 
@@ -30,6 +32,8 @@ struct Estado {
   int8_t lado = 1;
   bool asomarse = false;          // al llegar al borde, mirar para afuera
   uint32_t sinPasear = 0;
+  uint8_t vueltas = 0;            // tramos que faltan de una caminata prometida
+  uint32_t caminata = 0;
 
   Lectura lectura = GUARDADO;
   uint32_t libroDesde = 0, libroProximo = 0, leeDesde = 0;
@@ -48,6 +52,7 @@ struct Estado {
   bool ocupado() const { return accion != NADA || leyendo() || caminando(); }
 
   void irAlCentro() {
+    vueltas = 0;
     destino = 0.f;
     apurado = true;
     asomarse = false;
@@ -55,6 +60,7 @@ struct Estado {
   }
   // Un contacto o una escena: se queda donde está.
   void frenar(uint32_t ahora, Azar azar) {
+    vueltas = 0;
     destino = x;
     accion = NADA;
     asomarse = false;
@@ -69,6 +75,7 @@ struct Estado {
   }
   void abrirLibro(uint32_t ahora, Azar azar) {
     destino = x;
+    vueltas = 0;
     accion = NADA;
     asomarse = false;
     lectura = SACA;
@@ -91,6 +98,7 @@ struct Estado {
   void olvidar() {
     lectura = GUARDADO;
     libroProgramado = false;
+    vueltas = 0;
     accion = NADA;
     destino = x;
     asomarse = false;
@@ -163,6 +171,7 @@ struct Estado {
     if (paso > 0.2f) paso = 0.f;
     reloj = ahora;
     mover(paso, tope);
+    if (vueltas && ahora - caminata > CAMINATA_MAX_MS) vueltas = 0;
     if (leyendo()) return;
     if (!libre) {
       if (accion != NADA && accion != CAMINA) accion = NADA;
@@ -173,7 +182,7 @@ struct Estado {
       if (caminando()) return;
       accion = NADA;
       sinPasear = ahora;
-      proxima = ahora + azar(4000, 11000);
+      proxima = ahora + (vueltas ? azar(300, 1100) : azar(4000, 11000));
       if (asomarse && !quieto) {
         asomarse = false;
         lado = x < 0.f ? -1 : 1;
@@ -184,12 +193,13 @@ struct Estado {
     if (accion != NADA) {
       if (ahora - desde < dura) return;
       accion = NADA;
-      proxima = ahora + azar(3000, 9000);
+      proxima = ahora + (vueltas ? azar(300, 1100) : azar(3000, 9000));
       return;
     }
     if (caminando()) return;
     if (!proxima) proxima = ahora + azar(3000, 9000);
     if (!plazoCumplido(ahora, proxima)) return;
+    if (vueltas) return cruzar(ahora, tope, azar);
     // Pasea cada uno a tres minutos. En el medio, alguna cosita en el lugar.
     if (!quieto && (ahora - sinPasear > 110000 || azar(1, 100) <= 40)) {
       pasear(ahora, tope, azar);
@@ -216,6 +226,22 @@ struct Estado {
     const int k = validos[azar(0, uint32_t(n - 1))];
     destino = LUGARES[k] * tope;
     asomarse = (k == 0 || k == 4) && azar(0, 1);
+    apurado = false;
+    empezar(CAMINA, ahora, 0);
+  }
+
+  // Una caminata a propósito: de punta a punta, algo más de un minuto.
+  void caminar(uint32_t ahora, float tope, Azar azar) {
+    vueltas = TRAMOS;
+    caminata = ahora;
+    cruzar(ahora, tope, azar);
+  }
+  void cruzar(uint32_t ahora, float tope, Azar azar) {
+    --vueltas;
+    destino = x > 0.f || (x == 0.f && azar(0, 1)) ? -tope : tope;
+    // Dos veces espía por el borde. El último tramo termina en el centro.
+    asomarse = vueltas == TRAMOS / 3 || vueltas == TRAMOS * 2 / 3;
+    if (!vueltas) destino = 0.f;
     apurado = false;
     empezar(CAMINA, ahora, 0);
   }

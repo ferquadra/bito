@@ -89,6 +89,29 @@ int main() {
   e.olvidar();
   assert(!e.venceLibro(t + 5000));
 
+  // Caminata prometida: cruza todos los tramos, no tarda y termina en el centro.
+  {
+    Estado c;
+    uint32_t t0 = t += 40;
+    c.actualizar(t, true, false, 52.f, azar);
+    c.caminar(t, 52.f, azar);
+    int cruces = 0;
+    float antes = 0.f;
+    while (c.vueltas || c.caminando()) {
+      c.actualizar(t += 40, true, false, 52.f, azar);
+      assert(fabsf(c.x) <= 52.f && t - t0 < 120000);
+      if (fabsf(c.x) > 51.f && antes * c.x <= 0.f) ++cruces, antes = c.x;
+    }
+    assert(cruces == TRAMOS - 1 && c.centrado() && t - t0 > 50000);
+    // Trabada, se olvida sola. Un dedo encima también la corta.
+    c.caminar(t, 52.f, azar);
+    for (uint32_t k = 0; k < CAMINATA_MAX_MS + 200; k += 40) c.actualizar(t += 40, false, false, 52.f, azar);
+    assert(!c.vueltas);
+    c.caminar(t, 52.f, azar);
+    c.frenar(t, azar);
+    assert(!c.vueltas && !c.caminando());
+  }
+
   // Dibujo: igual entero que por franjas y sin salirse del lienzo.
   static uint16_t todo[240 * 240 + 240], tiras[240 * 240 + 240];
   e.abrirLibro(t, azar);
